@@ -23,7 +23,7 @@ video,canvas.view{display:block;width:100%;height:auto}canvas.view{touch-action:
 .guide{position:absolute;border:3px solid #38bdf8;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.5);pointer-events:none;display:none}
 .guide.bar{left:6%;width:88%;top:36%;height:28%}
 .guide.lbl{left:12%;width:76%;top:12%;height:76%}
-.guide.pn{left:8%;width:84%;top:38%;height:24%}
+.guide.pn{left:6%;width:88%;top:42%;height:46%}
 .guide span{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);background:#38bdf8;color:#04202e;font:700 12px system-ui;padding:3px 10px;border-radius:99px;white-space:nowrap}
 .guide::before,.guide::after{content:"";position:absolute;width:22px;height:22px;border:4px solid #7dd3fc}
 .guide::before{left:-4px;top:-4px;border-right:0;border-bottom:0;border-radius:10px 0 0 0}.guide::after{right:-4px;bottom:-4px;border-left:0;border-top:0;border-radius:0 0 10px 0}
@@ -97,7 +97,7 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
     <button class="sec" onclick="document.getElementById('lblFile').click()">Upload photo</button>
     <input id="lblFile" type="file" accept="image/*" hidden>
   </div>
-  <div class="hint"><b>Live check:</b> first show the whole label in the blue box (colour &amp; shape are measured), then the box switches: <b>keep ~20–30 cm away (phones cannot focus closer than ~10–15 cm – too close = blurry) and use zoom / the zoom slider until the tiny part number fills the box</b>. Tap the picture or press 🎯 Refocus if the Focus bar is low. <b>Capture:</b> take a photo, drag a thin box around the part number, press Read label.</div>
+  <div class="hint"><b>Live check:</b> first show the whole label in the blue box (colour &amp; shape are measured), then the box switches: <b>keep the label flat with its bottom edge (the part number line) inside the box, ~20–30 cm away (too close = blurry); zoom if the text looks small</b>. Tap the picture or press 🎯 Refocus if the Focus bar is low. <b>Capture:</b> take a photo, drag a thin box around the part number, press Read label.</div>
   <div class="row"><button id="btnRead" disabled>🔎 Read label</button><button id="btnClearCrop" class="sec" disabled>Clear box</button></div>
   <progress id="prog" value="0" max="1" style="display:none"></progress>
   <div id="lblStatus" class="status"></div>
@@ -232,9 +232,9 @@ $('camSel').onchange=()=>{const m=mode; stopAll(); if(m==='bar') startScan(); el
 function setGuide(kind){
   const g=$('guide'); if(!kind){g.style.display='none';return;}
   g.className='guide '+kind; g.style.display='block';
-  $('guideLbl').textContent=kind==='bar'?'Fit the model barcode inside the blue box':kind==='pn'?'Zoom in: PART NUMBER inside the blue box':'Fit the whole label inside the blue box';
+  $('guideLbl').textContent=kind==='bar'?'Fit the model barcode inside the blue box':kind==='pn'?'Keep the BOTTOM of the label (part number) in the blue box':'Fit the whole label inside the blue box';
 }
-const ROI={bar:{x:.06,y:.36,w:.88,h:.28},lbl:{x:.12,y:.12,w:.76,h:.76},pn:{x:.08,y:.38,w:.84,h:.24}};
+const ROI={bar:{x:.06,y:.36,w:.88,h:.28},lbl:{x:.12,y:.12,w:.76,h:.76},pn:{x:.06,y:.42,w:.88,h:.46}};
 function stopAll(){ if(mode!=='snap') setGuide(null); mode='idle'; cancelAnimationFrame(rafId); clearTimeout(labTimer); $('btnScan').textContent='Start barcode scan'; $('btnLive').textContent='⚡ Live check label'; }
 
 /* ---------------- Step 1: AIS barcode ---------------- */
@@ -492,7 +492,7 @@ function prepText(src,rect,targetW,variant){
   const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
   const im=x.getImageData(0,0,w,h), d=im.data, n=w*h; let g=new Float32Array(n);
   for(let i=0;i<n;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
-  const srt=Float32Array.from(g).sort(), med=srt[n>>1]; if(med<125) for(let i=0;i<n;i++) g[i]=255-g[i];     // dark text on light
+  const srt=Float32Array.from(g).sort(), med=srt[n>>1], inv=(variant.inv!==undefined)?variant.inv:(med<125); if(inv) for(let i=0;i<n;i++) g[i]=255-g[i];     // dark text on light (polarity taken from the expected label colour when known – a dark car panel in view must not flip it)
   if(variant.sharp){const o=new Float32Array(n), k=variant.sharp; for(let y=1;y<h-1;y++)for(let xx=1;xx<w-1;xx++){const i=y*w+xx; const v=g[i]*(1+4*k)-k*(g[i-1]+g[i+1]+g[i-w]+g[i+w]); o[i]=v<0?0:v>255?255:v;} g=o;}
   const s2=Float32Array.from(g).sort(), lo=s2[(n*0.02)|0], hi=s2[(n*0.98)|0], span=Math.max(30,hi-lo);
   for(let i=0;i<n;i++){const v=(g[i]-lo)*255/span; g[i]=v<0?0:v>255?255:v;}
@@ -513,7 +513,7 @@ const WL_PN='0123456789PW ';
 async function readPartNumber(src,rect,startVar){
   // runs ONE variant on the rectangle and records any known part number it contains
   const v=VARIANTS[(startVar||0)%VARIANTS.length];
-  const img=prepText(src,rect,2400,v), txt=await ocrRun(img,v.psm,v.wl==='ALN'?WL_ALN:WL_PN); addPartText(txt); return txt;
+  const inv=expected?(expected.g.colour==='black'):undefined, img=prepText(src,rect,2400,{...v,inv}), txt=await ocrRun(img,v.psm,v.wl==='ALN'?WL_ALN:WL_PN); addPartText(txt); return txt;
 }
 
 /* phases: A = find label, measure colour + shape (no OCR, fast)   B = read the part number with the label close / zoomed */
@@ -534,10 +534,11 @@ async function labLoop(){
         agg.lum.push(medianLum(f,rect)); if(loc){agg.asp.push(loc.aspect); agg.wpx=loc.w;}
         evaluateNow(false); if(loc) showThumb(f,rect);
         $('lblStatus').textContent='Step A: label '+(loc?'found (≈'+Math.round(loc.w)+' px wide)':'not found – centre it and fill the box');
-        if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: from ~20–30 cm, zoom so the PART NUMBER (bottom of the label) fills the blue box – watch the Focus bar…'; bestFocus=1; if(navigator.vibrate) navigator.vibrate(40); }
+        if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: keep the label flat and its BOTTOM EDGE with the part number inside the blue box; make the text big with zoom – watch the Focus bar…'; bestFocus=1; if(navigator.vibrate) navigator.vibrate(40); }
       } else {
-        const AREAS=[ROI.pn,{x:.05,y:.5,w:.9,h:.5},{x:.05,y:.22,w:.9,h:.56},{x:0,y:0,w:1,h:1}], ar=AREAS[cyc%AREAS.length], rect={x:W*ar.x,y:H*ar.y,w:W*ar.w,h:H*ar.h};
-        const fpct=showFocus(focusScore(f,{x:W*ROI.pn.x,y:H*ROI.pn.y,w:W*ROI.pn.w,h:H*ROI.pn.h}));
+        const lab=locateAny(f,{x:0,y:0,w:W,h:H},expected.g.colour)||{x:0,y:0,w:W,h:H}, FR=[0.18,0.28,0.40,0.55], fr=FR[cyc%FR.length];
+        const rect={x:lab.x,y:lab.y+lab.h*(1-fr),w:lab.w,h:lab.h*fr}, AREAS=FR;        // bottom strip of the label (where the part number is)
+        const fpct=showFocus(focusScore(f,rect));
         showThumb(f,rect); const txt=await readPartNumber(f,rect,cyc+Math.floor(cyc/AREAS.length)); cyc++;
         if(mode!=='label') return;
         $('ocrSeen').textContent='OCR read: '+(txt||'').replace(/\s+/g,' ').trim().slice(0,120); $('raw').textContent=agg.raw;
