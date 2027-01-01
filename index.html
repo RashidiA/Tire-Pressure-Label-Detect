@@ -74,10 +74,12 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
     <button class="sec" onclick="document.getElementById('aisFile').click()">Upload AIS photo</button>
     <input id="aisFile" type="file" accept="image/*" hidden>
   </div>
-  <div class="hint">Fit <b>only the middle barcode</b> (the one printed like <code>CG2SVHMRMAD-MH0</code>: model code – option code) inside the blue box. If the barcode cannot be decoded, the app also reads the printed text above it.</div>
+  <div class="hint">Fit the <b>2nd barcode</b> (model code – option code, e.g. <code>CG2SVHMRMAD-MH0</code>) and the <b>3rd barcode</b> (<b>VIN</b>, e.g. <code>PL1…</code>) inside the blue box. Both are read at the same time. If a barcode cannot be decoded, the app reads its printed text instead.</div>
   <div id="aisStatus" class="status">Waiting…</div>
   <div class="lab">Model code – option code (you can type / correct it)</div>
   <div class="row"><input type="text" id="aisCode" maxlength="16" placeholder="CG2SVHMRMAD-MH0" autocomplete="off"></div>
+  <div class="lab">VIN (3rd barcode – goes into the log; you can type / correct it)</div>
+  <div class="row"><input type="text" id="aisVin" maxlength="17" placeholder="PL1…………………" autocomplete="off"></div>
 </section>
 
 <section class="card">
@@ -117,7 +119,7 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
 <section class="card">
   <h2>Log</h2>
   <div class="row"><button id="btnCsv" class="sec">Download CSV</button><button id="btnClr" class="sec">Clear log</button></div>
-  <table id="log"><thead><tr><th>Time</th><th>AIS code</th><th>Model</th><th>Label part</th><th>Result</th></tr></thead><tbody></tbody></table>
+  <table id="log"><thead><tr><th>Time</th><th>VIN</th><th>Model code</th><th>Model</th><th>Label part</th><th>Result</th></tr></thead><tbody></tbody></table>
 </section>
 
 <details class="card"><summary>Model database in this app (from “Tyre Pressure Label Specification by Model &amp; Variant”)</summary><div id="dbView" class="hint"></div></details>
@@ -232,54 +234,86 @@ function zxDecode(canvas){
     return zxReader.decode(bmp).getText();
   }catch(e){return null;}
 }
-async function decodeBarcodeCanvas(c){
+const VIN_RE=/PL1[A-HJ-NPR-Z0-9]{14}/;
+function parseVin(text){
+  const c=clean(text).replace(/[OQ]/g,'0').replace(/I/g,'1');
+  let m=c.match(VIN_RE); if(m) return m[0];
+  m=c.match(/^[A-HJ-NPR-Z0-9]{17}$/); return m?m[0]:'';
+}
+async function decodeAllBarcodes(c){          // every barcode text found in the canvas
+  const texts=[];
   if('BarcodeDetector' in window){
-    try{ if(!bd){const sup=await BarcodeDetector.getSupportedFormats(); const f=sup.filter(x=>['code_128','code_39','code_93','itf'].includes(x)); if(f.length) bd=new BarcodeDetector({formats:f}); else bd=false;}
-      if(bd){const r=await bd.detect(c); for(const b of r){const p=parseAis(b.rawValue); if(p) return p;}}}catch(e){}
+    try{ if(!bd){const sup=await BarcodeDetector.getSupportedFormats(); const f=sup.filter(x=>['code_128','code_39','code_93','itf'].includes(x)); bd=f.length?new BarcodeDetector({formats:f}):false;}
+      if(bd){const r=await bd.detect(c); r.forEach(b=>texts.push(b.rawValue));}}catch(e){}
   }
-  const t=zxDecode(c); return t?parseAis(t):null;
+  if(window.ZXing){                           // ZXing reads one barcode per call: try the whole box, its upper part and its lower part
+    for(const [y,h] of [[0,1],[0,0.56],[0.44,0.56]]){
+      const sub=document.createElement('canvas'); sub.width=c.width; sub.height=Math.max(8,Math.round(c.height*h));
+      sub.getContext('2d').drawImage(c,0,c.height*y,c.width,c.height*h,0,0,sub.width,sub.height);
+      const t=zxDecode(sub); if(t) texts.push(t);
+    }
+  }
+  return texts;
+}
+function classifyTexts(texts){
+  let model=null,vin='';
+  for(const t of texts){ if(!vin){const v=parseVin(t); if(v) vin=v;} if(!model){const p=parseAis(t); if(p&&(INDEX.has(p.model)||INDEX.has(p.model.replace(/O/g,'0'))||/-/.test(t))) model=p;} }
+  return {model,vin};
+}
+function classifyOcr(txt){                    // printed text fallback
+  const up=(txt||'').toUpperCase();
+  const models=(up.match(/[A-Z0-9]{11}\s*[-–—]\s*[A-Z0-9]{3}/g)||[]).map(parseAis).filter(Boolean);
+  const model=models.find(q=>INDEX.has(q.model)||INDEX.has(q.model.replace(/O/g,'0')))||null;
+  let vin=''; for(const line of up.split(/\r?\n/)){const v=parseVin(line); if(v){vin=v;break;}}
+  return {model,vin};
 }
 const sc=document.createElement('canvas'), sctx=sc.getContext('2d',{willReadFrequently:true});
 async function startScan(){
   stopAll(); stopBusy(); if(!(await openCam())) return;
-  mode='bar'; scanFrame=0; scanStart=performance.now(); setGuide('bar'); $('btnScan').textContent='Stop';
+  mode='bar'; scanFrame=0; scanStart=performance.now(); acc={model:null,vin:'',tModel:0}; setGuide('bar'); $('btnScan').textContent='Stop';
   $('aisStatus').textContent='Scanning… fit the model barcode inside the blue box and hold steady.'; scanLoop();
 }
 $('btnScan').onclick=()=>{mode==='bar'?stopAll():startScan();};
+let acc={model:null,vin:'',tModel:0};
 async function scanLoop(){
   if(mode!=='bar') return;
   if(!scanBusy && video.readyState>=2 && video.videoWidth){
     scanBusy=true; scanFrame++;
-    const W=video.videoWidth,H=video.videoHeight,r=ROI.bar, rw=W*r.w, rh=H*r.h, s=Math.min(1,900/rw);
+    const W=video.videoWidth,H=video.videoHeight,r=ROI.bar, rw=W*r.w, rh=H*r.h, s=Math.min(1.5,1100/rw);
     sc.width=Math.round(rw*s); sc.height=Math.round(rh*s); sctx.drawImage(video,W*r.x,H*r.y,rw,rh,0,0,sc.width,sc.height);
-    let p=await decodeBarcodeCanvas(sc);
-    if(!p && scanFrame%8===0){ // wider search over the whole frame
-      const s2=Math.min(1,1280/W); const f=document.createElement('canvas'); f.width=Math.round(W*s2); f.height=Math.round(H*s2); f.getContext('2d').drawImage(video,0,0,f.width,f.height); p=await decodeBarcodeCanvas(f);
+    let cl=classifyTexts(await decodeAllBarcodes(sc));
+    if((!cl.model||!cl.vin) && scanFrame%8===0){ // wider search over the whole frame
+      const s2=Math.min(1,1280/W); const f=document.createElement('canvas'); f.width=Math.round(W*s2); f.height=Math.round(H*s2); f.getContext('2d').drawImage(video,0,0,f.width,f.height);
+      const c2=classifyTexts(await decodeAllBarcodes(f)); cl={model:cl.model||c2.model,vin:cl.vin||c2.vin};
     }
-    if(!p && performance.now()-scanStart>2500 && scanFrame%6===0 && window.Tesseract){   // fallback: read the printed text
-      try{ $('aisStatus').textContent='Barcode not decoding – reading printed text…';
-        const img=preprocess(sc,null,1200); const txt=await ocrRun(img,'6','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ');
-        const m=(txt.toUpperCase().match(/[A-Z0-9]{11}\s*[-–—]\s*[A-Z0-9]{3}/g)||[]).map(parseAis).filter(Boolean).find(q=>INDEX.has(q.model)||INDEX.has(q.model.replace(/O/g,'0'))); if(m) p=m;
+    if((!cl.model||!cl.vin) && performance.now()-scanStart>2500 && scanFrame%6===0 && window.Tesseract){   // fallback: read the printed text
+      try{ $('aisStatus').textContent='Barcode not fully decoding – reading printed text…';
+        const o=classifyOcr(await ocrRun(preprocess(sc,null,1400),'6','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ')); cl={model:cl.model||o.model,vin:cl.vin||o.vin};
       }catch(e){}
     }
     scanBusy=false;
-    if(p){ gotAis(p,'barcode'); return; }
+    if(cl.model&&!acc.model){acc.model=cl.model; acc.tModel=performance.now();}
+    if(cl.vin&&!acc.vin) acc.vin=cl.vin;
+    $('aisStatus').textContent='Scanning… model code '+(acc.model?'✔ '+acc.model.model:'…')+' · VIN '+(acc.vin?'✔ '+acc.vin:'…')+'  (keep both barcodes inside the blue box)';
+    if(acc.model&&acc.vin){ gotAis(acc.model,acc.vin,'barcode'); return; }
+    if(acc.model&&performance.now()-acc.tModel>4000){ gotAis(acc.model,'','barcode (VIN not read)'); return; }   // do not block the line if the VIN barcode is unreadable
   }
   rafId=requestAnimationFrame(scanLoop);
 }
 function stopBusy(){scanBusy=false;}
-function gotAis(p,src){
-  stopAll(); $('aisCode').value=p.model+(p.opt?'-'+p.opt:''); if(navigator.vibrate) navigator.vibrate(80);
-  $('aisStatus').textContent='Read OK ('+src+').'; updateAis();
+function gotAis(p,vin,src){
+  stopAll(); $('aisCode').value=p.model+(p.opt?'-'+p.opt:''); if(vin) $('aisVin').value=vin; if(navigator.vibrate) navigator.vibrate(80);
+  $('aisStatus').textContent='Read OK ('+src+')'+(vin?'.':' – VIN missing: type it in the VIN field.'); updateAis();
   if(lookup(p.model,p.opt).groups.length && $('autoLabel').checked) setTimeout(startLabel,400);
 }
 $('aisFile').onchange=async e=>{
   const f=e.target.files[0]; if(!f) return; const img=await loadImg(f);
   const c=document.createElement('canvas'); const s=Math.min(1,1800/Math.max(img.width,img.height)); c.width=img.width*s; c.height=img.height*s; c.getContext('2d').drawImage(img,0,0,c.width,c.height);
-  let p=await decodeBarcodeCanvas(c);
-  if(!p&&window.Tesseract){$('aisStatus').textContent='Barcode not decoded – reading printed text…'; const txt=await ocrRun(preprocess(c,null,1600),'6','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ');
-    p=(txt.toUpperCase().match(/[A-Z0-9]{11}\s*[-–—]\s*[A-Z0-9]{3}/g)||[]).map(parseAis).filter(Boolean).find(q=>INDEX.has(q.model)||INDEX.has(q.model.replace(/O/g,'0')))||null;}
-  p?gotAis(p,'photo'):($('aisStatus').textContent='Nothing found in that photo – try a closer, sharper one.'); e.target.value='';
+  let cl=classifyTexts(await decodeAllBarcodes(c));
+  if((!cl.model||!cl.vin)&&window.Tesseract){$('aisStatus').textContent='Barcode not fully decoded – reading printed text…';
+    const o=classifyOcr(await ocrRun(preprocess(c,null,1600),'6','ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789- ')); cl={model:cl.model||o.model,vin:cl.vin||o.vin};}
+  if(cl.model) gotAis(cl.model,cl.vin,'photo'); else { if(cl.vin) $('aisVin').value=cl.vin; $('aisStatus').textContent=cl.vin?'VIN read, but no model code found in that photo.':'Nothing found in that photo – try a closer, sharper one.'; }
+  e.target.value='';
 };
 function loadImg(f){return new Promise((res,rej)=>{const i=new Image();i.onload=()=>res(i);i.onerror=rej;i.src=URL.createObjectURL(f);});}
 let expected=null;
@@ -295,6 +329,7 @@ function updateAis(){
    +(L.note?'<div class="hint" style="color:var(--warn)">⚠ '+L.note+'</div>':'')+(same?'':'<div class="hint" style="color:var(--warn)">⚠ Different markets share this model code with different labels – check the option code.</div>');
   evaluateNow();
 }
+$('aisVin').addEventListener('input',()=>{ $('aisVin').value=$('aisVin').value.toUpperCase(); });
 $('aisCode').addEventListener('input',()=>{ $('aisCode').value=$('aisCode').value.toUpperCase(); updateAis(); });
 
 /* ---------------- OCR helpers ---------------- */
@@ -543,15 +578,15 @@ $('btnRead').onclick=async()=>{
 let lastKey='';
 function logResult(e){
   if(!expected||!e||e.state==='wait') return; const res=e.state==='ok'?'MATCH':e.state==='bad'?'NOT MATCH':'CHECK';
-  const key=$('aisCode').value+'|'+(e.ident||'')+'|'+res+'|'+agg.ocrRuns; if(key===lastKey) return; lastKey=key;
-  logRows.unshift({t:new Date().toLocaleString(),op:$('opId').value,ais:$('aisCode').value,model:expected.g.model+' / '+expected.all.map(x=>x.market).join(' | '),part:e.ident||'',col:e.col||'',res,why:e.why||''});
+  const key=$('aisVin').value+'|'+$('aisCode').value+'|'+(e.ident||'')+'|'+res+'|'+agg.ocrRuns; if(key===lastKey) return; lastKey=key;
+  logRows.unshift({t:new Date().toLocaleString(),op:$('opId').value,vin:$('aisVin').value,ais:$('aisCode').value,model:expected.g.model+' / '+expected.all.map(x=>x.market).join(' | '),part:e.ident||'',col:e.col||'',res,why:e.why||''});
   renderLog(); try{localStorage.setItem('tyrelog',JSON.stringify(logRows.slice(0,300)));}catch(x){}
 }
-function renderLog(){$('log').tBodies[0].innerHTML=logRows.slice(0,50).map(r=>'<tr><td>'+r.t+'</td><td>'+r.ais+'</td><td>'+r.model.split(' / ')[0]+'</td><td>'+(r.part||'–')+'</td><td><span class="pill '+(r.res==='MATCH'?'ok':r.res==='CHECK'?'warn':'bad')+'">'+r.res+'</span></td></tr>').join('');}
-$('btnCsv').onclick=()=>{const csv='time,operator,ais_code,model_market,label_part_read,label_colour,result,reason\n'+logRows.map(r=>[r.t,r.op,r.ais,r.model,r.part,r.col,r.res,r.why].map(x=>'"'+String(x||'').replace(/"/g,'""')+'"').join(',')).join('\n'); const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='tyre_label_check_log.csv';a.click();};
+function renderLog(){$('log').tBodies[0].innerHTML=logRows.slice(0,50).map(r=>'<tr><td>'+r.t+'</td><td><b>'+(r.vin||'–')+'</b></td><td>'+r.ais+'</td><td>'+r.model.split(' / ')[0]+'</td><td>'+(r.part||'–')+'</td><td><span class="pill '+(r.res==='MATCH'?'ok':r.res==='CHECK'?'warn':'bad')+'">'+r.res+'</span></td></tr>').join('');}
+$('btnCsv').onclick=()=>{const csv='time,operator,vin,ais_code,model_market,label_part_read,label_colour,result,reason\n'+logRows.map(r=>[r.t,r.op,r.vin,r.ais,r.model,r.part,r.col,r.res,r.why].map(x=>'"'+String(x||'').replace(/"/g,'""')+'"').join(',')).join('\n'); const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));a.download='tyre_label_check_log.csv';a.click();};
 $('btnClr').onclick=()=>{logRows=[];lastKey='';renderLog();try{localStorage.removeItem('tyrelog');}catch(e){}};
 $('btnNext').onclick=()=>{
-  stopAll(); $('aisCode').value=''; $('raw').textContent=''; $('thumb').style.display='none'; $('thumbTxt').textContent=''; $('lblStatus').textContent=''; $('aisStatus').textContent='Waiting…';
+  stopAll(); $('aisCode').value=''; $('aisVin').value=''; acc={model:null,vin:'',tModel:0}; $('raw').textContent=''; $('thumb').style.display='none'; $('thumbTxt').textContent=''; $('lblStatus').textContent=''; $('aisStatus').textContent='Waiting…';
   snap=null;crop=null;lastKey='';newAgg();live=false;$('btnRead').disabled=true;$('btnLiveCam').disabled=true; updateAis(); if($('autoStart').checked) startScan();
 };
 
