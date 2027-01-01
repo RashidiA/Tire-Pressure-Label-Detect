@@ -31,7 +31,7 @@ video,canvas.view{display:block;width:100%;height:auto}canvas.view{touch-action:
 .exp{display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:start}
 .exp dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:14px}.exp dt{color:var(--mut)}.exp dd{margin:0;font-weight:600}
 .exp img{width:130px;border-radius:6px;border:1px solid var(--line);background:#fff}
-.chk{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
+.chk{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
 .chk div{background:#0b1220;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;color:var(--mut)}
 .chk b{display:block;color:var(--tx);font-size:14px;margin-top:2px;word-break:break-all}
 .chk .g{border-color:var(--ok)}.chk .r{border-color:var(--bad)}.chk .y{border-color:var(--warn)}
@@ -101,8 +101,10 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
     <div id="cPart">Part number<b>–</b></div>
     <div id="cCol">Label colour<b>–</b></div>
     <div id="cPres">Pressure values<b>–</b></div>
+    <div id="cShape">Label shape<b>–</b></div>
   </div>
   <div class="row"><img id="thumb" alt="label crop"><span class="hint" id="thumbTxt"></span></div>
+  <div class="hint" id="ocrSeen"></div>
   <details><summary>OCR raw text</summary><pre id="raw"></pre></details>
 </section>
 
@@ -132,20 +134,20 @@ const REF={"x50w": "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA0JC
 /* ---------------- Standard data (PROTON tyre pressure label spec) ---------------- */
 // pressures = kPa values printed on the label (tyre rows + spare). country = first 2 chars of option code.
 const GROUPS=[
- {model:'X50FL',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'8894156552',pres:[230,420],img:'x50w',codes:['DG2FVJMRMAD','DG2FVHMRMAD','DG2FVPMRMAD']},
- {model:'X50FL – SX11-A3-PRG',market:'South Africa / Indonesia',opt:'MGR',country:'MG',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',codes:['DG2FVJMRWQD','DG2FVHMRWQD','DG2FVPMRWQD','DG2FTSDRWQD']},
- {model:'X50FL – SX11-A5/A6-LV',market:'Vietnam',opt:'MVL',country:'MV',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',codes:['DG2FVJMLWQD','DG2FVHMLWQD','DG2FVPMLWQD','DG2FTSDLWQD']},
- {model:'X50FL – SX11-A5/A6-LV',market:'Mexico',opt:'AML',country:'AM',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',codes:['DG2FVJMLWQD','DG2FVHMLWQD','DG2FVPMLWQD','DG2FNSDLWQD','DG2FTSDLWQD']},
- {model:'S70 MC2 / FL',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'6608040506',pres:[220,230,240,420],img:'s70w',codes:['CG2STJLRMAB','CG2STHLRMAB','CG2SVHMRMAD','CG2SVPMRMAD']},
- {model:'S70 – SS11-A5-MY',market:'Mexico',opt:'AML',country:'AM',colour:'black',part:'6608725122',pres:[230,240,420],img:'s70b',codes:['CG2SNJDLWQA','CG2SZHDLWQA','CG2SZPDLWQA']},
- {model:'S70 – SS11-A5-MY',market:'Vietnam',opt:'MVL',country:'MV',colour:'black',part:'6608725122',pres:[230,240,420],img:'s70b',codes:['CG2SNJDLWQA','CG2SZHDLWQA','CG2SZPDLWQA']},
- {model:'X90 MC1',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'6608011714',pres:[230,240,260,420],img:'x90w',codes:['ZU2RVSMRMAA','ZU2RVHMRMAA','ZU2RVPMRMAA']},
- {model:'X90 – VX11-A5-ID',market:'Indonesia',opt:'MGR',country:'MG',colour:'white',part:'8894948834',pres:[230,240,260,420],img:'vx11w',codes:['ZU2RVHMRWQA']},
- {model:'X90 – VX11-A5-VN',market:'Vietnam',opt:'MVL',country:'MV',colour:'white',part:'8894948834',pres:[230,240,260,420],img:'vx11w',codes:['ZU2RVJMLWQA','ZU2RVHMLWQA']},
- {model:'X70 MC3',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'PW925270',pres:[220,420],img:'x70',codes:['NL2EVJMRMAC','NL2EVHMRMAC']},
- {model:'e.MAS 5',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'black',part:'8894535791',pres:[250],img:'emasb',codes:['BKKLMSBRMA0','BKNLMHBRMA0','BKNLMQBRMA0']},
- {model:'E22H LHD',market:'Mexico',opt:'AML',country:'AM',colour:'white',part:'8894535791',pres:[250],img:'e22hw',codes:['BKNLMSBLWQ0','BKNLMHBLWQ0']},
- {model:'E22H LHD',market:'Vietnam',opt:'MVL',country:'MV',colour:'white',part:'8894535791',pres:[250],img:'e22hw',codes:['BKNLMSBLWQ0','BKNLMHBLWQ0']},
+ {model:'X50FL',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'8894156552',pres:[230,420],img:'x50w',orient:'land',codes:['DG2FVJMRMAD','DG2FVHMRMAD','DG2FVPMRMAD']},
+ {model:'X50FL – SX11-A3-PRG',market:'South Africa / Indonesia',opt:'MGR',country:'MG',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',orient:'land',codes:['DG2FVJMRWQD','DG2FVHMRWQD','DG2FVPMRWQD','DG2FTSDRWQD']},
+ {model:'X50FL – SX11-A5/A6-LV',market:'Vietnam',opt:'MVL',country:'MV',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',orient:'land',codes:['DG2FVJMLWQD','DG2FVHMLWQD','DG2FVPMLWQD','DG2FTSDLWQD']},
+ {model:'X50FL – SX11-A5/A6-LV',market:'Mexico',opt:'AML',country:'AM',colour:'black',part:'8894156552',pres:[230,420],img:'x50b',orient:'land',codes:['DG2FVJMLWQD','DG2FVHMLWQD','DG2FVPMLWQD','DG2FNSDLWQD','DG2FTSDLWQD']},
+ {model:'S70 MC2 / FL',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'6608040506',pres:[220,230,240,420],img:'s70w',orient:'port',codes:['CG2STJLRMAB','CG2STHLRMAB','CG2SVHMRMAD','CG2SVPMRMAD']},
+ {model:'S70 – SS11-A5-MY',market:'Mexico',opt:'AML',country:'AM',colour:'black',part:'6608725122',pres:[230,240,420],img:'s70b',orient:'land',codes:['CG2SNJDLWQA','CG2SZHDLWQA','CG2SZPDLWQA']},
+ {model:'S70 – SS11-A5-MY',market:'Vietnam',opt:'MVL',country:'MV',colour:'black',part:'6608725122',pres:[230,240,420],img:'s70b',orient:'land',codes:['CG2SNJDLWQA','CG2SZHDLWQA','CG2SZPDLWQA']},
+ {model:'X90 MC1',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'6608011714',pres:[230,240,260,420],img:'x90w',orient:'port',codes:['ZU2RVSMRMAA','ZU2RVHMRMAA','ZU2RVPMRMAA']},
+ {model:'X90 – VX11-A5-ID',market:'Indonesia',opt:'MGR',country:'MG',colour:'white',part:'8894948834',pres:[230,240,260,420],img:'vx11w',orient:'land',codes:['ZU2RVHMRWQA']},
+ {model:'X90 – VX11-A5-VN',market:'Vietnam',opt:'MVL',country:'MV',colour:'white',part:'8894948834',pres:[230,240,260,420],img:'vx11w',orient:'land',codes:['ZU2RVJMLWQA','ZU2RVHMLWQA']},
+ {model:'X70 MC3',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'white',part:'PW925270',pres:[220,420],img:'x70',orient:'port',codes:['NL2EVJMRMAC','NL2EVHMRMAC']},
+ {model:'e.MAS 5',market:'Domestic (Malaysia)',opt:'MHR',country:'MH',colour:'black',part:'8894535791',pres:[250],img:'emasb',orient:'land',codes:['BKKLMSBRMA0','BKNLMHBRMA0','BKNLMQBRMA0']},
+ {model:'E22H LHD',market:'Mexico',opt:'AML',country:'AM',colour:'white',part:'8894535791',pres:[250],img:'e22hw',orient:'land',codes:['BKNLMSBLWQ0','BKNLMHBLWQ0']},
+ {model:'E22H LHD',market:'Vietnam',opt:'MVL',country:'MV',colour:'white',part:'8894535791',pres:[250],img:'e22hw',orient:'land',codes:['BKNLMSBLWQ0','BKNLMHBLWQ0']},
 ];
 const KNOWN_P=[220,230,240,250,260,420];
 const PARTS=[...new Set(GROUPS.map(g=>g.part))];
@@ -219,6 +221,7 @@ async function takeStill(){            // full-resolution photo when the browser
     try{const ic=new ImageCapture(stream.getVideoTracks()[0]); const blob=await ic.takePhoto(); const bmp=await createImageBitmap(blob);
       const s=Math.min(1,3200/Math.max(bmp.width,bmp.height)); const c=document.createElement('canvas'); c.width=Math.round(bmp.width*s); c.height=Math.round(bmp.height*s); c.getContext('2d').drawImage(bmp,0,0,c.width,c.height); return c;}catch(e){}
   }
+  try{ const tr=stream&&stream.getVideoTracks()[0]; if(tr){ await tr.applyConstraints({width:{ideal:3840},height:{ideal:2160}}); await sleep(700);} }catch(e){}
   if(!video.videoWidth) return null; const c=document.createElement('canvas'); c.width=video.videoWidth; c.height=video.videoHeight; c.getContext('2d').drawImage(video,0,0); return c;
 }
 function closeCam(){if(stream){stream.getTracks().forEach(t=>t.stop());stream=null;}}
@@ -342,12 +345,46 @@ async function ocrRun(canvas,psm,wl){
 }
 window.addEventListener('load',()=>setTimeout(()=>{getWorker().catch(()=>{});},300));
 
+
+/* ---------------- Auto-locate the label inside the box ---------------- */
+function morph(m,w,h,r,grow){           // separable dilate (grow=1) / erode (grow=0) with a (2r+1) window
+  const t=new Uint8Array(w*h), o=new Uint8Array(w*h);
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=grow?0:1;for(let k=-r;k<=r;k++){const xx=x+k; if(xx<0||xx>=w){ if(!grow)a=0; continue;} const v=m[y*w+xx]; if(grow){if(v){a=1;break;}} else if(!v){a=0;break;}} t[y*w+x]=a;}
+  for(let y=0;y<h;y++)for(let x=0;x<w;x++){let a=grow?0:1;for(let k=-r;k<=r;k++){const yy=y+k; if(yy<0||yy>=h){ if(!grow)a=0; continue;} const v=t[yy*w+x]; if(grow){if(v){a=1;break;}} else if(!v){a=0;break;}} o[y*w+x]=a;}
+  return o;
+}
+function locateAny(src,rect,colour){ return locateLabel(src,rect,colour)||locateLabel(src,rect,colour==='white'?'black':'white'); }
+function locateLabel(src,rect,colour){
+  const s=Math.min(1,200/rect.w), w=Math.max(24,Math.round(rect.w*s)), h=Math.max(24,Math.round(rect.h*s));
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data, n=w*h, g=new Uint8Array(n), hist=new Uint32Array(256);
+  for(let i=0;i<n;i++){const v=(0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2])|0;g[i]=v;hist[v]++;}
+  let sum=0; for(let t=0;t<256;t++) sum+=t*hist[t]; let sB=0,wB=0,best=-1,thr=127;
+  for(let t=0;t<256;t++){wB+=hist[t]; if(!wB) continue; const wF=n-wB; if(!wF) break; sB+=t*hist[t]; const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF); if(v>best){best=v;thr=t;}}
+  let cum=0,med=128; for(let t=0;t<256;t++){cum+=hist[t]; if(cum>=n/2){med=t;break;}}
+  const T=colour==='white'?Math.max(thr,med+22):Math.min(thr,med-22);
+  let m=new Uint8Array(n); for(let i=0;i<n;i++) m[i]=(colour==='white'?g[i]>T:g[i]<T)?1:0;
+  let on=0; for(let i=0;i<n;i++) on+=m[i]; if(on/n>0.62) return null;      // label already fills the box: nothing to crop
+  m=morph(m,w,h,3,1); m=morph(m,w,h,3,0);                       // closing: fills the printed symbols inside the label
+  const lab=new Int32Array(n); let bestC=null, id=0; const stack=[];
+  for(let i=0;i<n;i++){ if(!m[i]||lab[i]) continue; id++; let area=0,x0=w,y0=h,x1=0,y1=0; stack.push(i); lab[i]=id;
+    while(stack.length){const p=stack.pop(), px=p%w, py=(p/w)|0; area++; if(px<x0)x0=px; if(px>x1)x1=px; if(py<y0)y0=py; if(py>y1)y1=py;
+      if(px>0&&m[p-1]&&!lab[p-1]){lab[p-1]=id;stack.push(p-1);} if(px<w-1&&m[p+1]&&!lab[p+1]){lab[p+1]=id;stack.push(p+1);} if(py>0&&m[p-w]&&!lab[p-w]){lab[p-w]=id;stack.push(p-w);} if(py<h-1&&m[p+w]&&!lab[p+w]){lab[p+w]=id;stack.push(p+w);} }
+    if(!bestC||area>bestC.area) bestC={area,x0,y0,x1,y1}; }
+  if(!bestC) return null;
+  const bw=bestC.x1-bestC.x0+1, bh=bestC.y1-bestC.y0+1, frac=(bw*bh)/n, fill=bestC.area/(bw*bh);
+  if(frac<0.04||frac>0.92||fill<0.55) return null;
+  const mx=Math.round(bw*0.02), my=Math.round(bh*0.02);
+  const X0=Math.max(0,bestC.x0-mx), Y0=Math.max(0,bestC.y0-my), X1=Math.min(w,bestC.x1+1+mx), Y1=Math.min(h,bestC.y1+1+my);
+  return {x:rect.x+X0/s, y:rect.y+Y0/s, w:(X1-X0)/s, h:(Y1-Y0)/s, aspect:bh/bw};
+}
+
 /* ---------------- Step 3: label check ---------------- */
 let agg=null, labTimer=null, labStart=0, labFlip=0;
-function newAgg(){agg={frames:0,parts:new Map(),pres:new Map(),lum:[],raw:''};}
+function newAgg(){agg={frames:0,parts:new Map(),pres:new Map(),lum:[],asp:[],wpx:0,raw:''};}
 newAgg();
-function addFrame(text,lum){
-  agg.frames++; agg.lum.push(lum); agg.raw=text;
+function addFrame(text,lum,loc){
+  agg.frames++; agg.lum.push(lum); agg.raw=text; if(loc){agg.asp.push(loc.aspect); agg.wpx=loc.srcW||agg.wpx;}
   findParts(text).forEach((mis,p)=>{const o=agg.parts.get(p)||{n:0,best:9}; o.n++; o.best=Math.min(o.best,mis); agg.parts.set(p,o);});
   findPressures(text).forEach(v=>agg.pres.set(v,(agg.pres.get(v)||0)+1));
 }
@@ -361,21 +398,26 @@ function evaluate(){
   const partOk=ident===g.part||expected.all.some(x=>x.part===ident), partBad=ident&&!partOk;
   const seen=[...agg.pres.keys()], foreign=seen.filter(v=>!g.pres.includes(v)&&agg.pres.get(v)>=need);
   const missing=g.pres.filter(v=>!agg.pres.has(v)), presAll=missing.length===0;
-  const base={lumMed,col,ident,seen,foreign,missing,colOk,colBad,colUnsure,partOk,partBad,presAll};
+  const aspects=agg.asp.slice().sort((a,b)=>a-b), asp=aspects.length?aspects[aspects.length>>1]:null;
+  const shape=asp==null?null:(asp>1.0?'port':asp<0.85?'land':null), shapeOk=shape?shape===g.orient:null;
+  const base={lumMed,col,ident,seen,foreign,missing,colOk,colBad,colUnsure,partOk,partBad,presAll,shape,shapeOk,asp};
   if(partBad){const other=GROUPS.find(x=>x.part===ident); return {...base,state:'bad',why:'Label part no. '+ident+(other?' belongs to '+other.model+' ('+other.market+')':'')+' – expected '+g.part+'.'};}
   if(colBad) return {...base,state:'bad',why:'Label is '+col.toUpperCase()+' but the standard is '+g.colour.toUpperCase()+'.'};
   if(foreign.length&&agg.frames>=need) return {...base,state:'bad',why:'Pressure value(s) '+foreign.join(', ')+' kPa on the label are not in the standard ('+g.pres.join('/')+').'};
   if(partOk&&colOk) return {...base,state:'ok',why:'Part no. '+g.part+' read, '+g.colour+' label'+(presAll?', pressure values '+g.pres.join('/')+' kPa.':'.')};
-  if(presAll&&colOk&&!ident) return {...base,state:'check',why:'Pressure values and colour agree with the standard, but the part number was not readable. Confirm by eye with the reference picture.'};
+  if(shapeOk===false) return {...base,state:'check',why:'Label looks '+(shape==='port'?'PORTRAIT':'LANDSCAPE')+' but this model uses a '+(g.orient==='port'?'PORTRAIT':'LANDSCAPE')+' label – compare with the reference picture.'};
+  if(presAll&&colOk&&shapeOk===true&&!foreign.length) return {...base,state:'ok',why:'Identified by colour ('+g.colour+'), label shape and pressure values '+g.pres.join('/')+' kPa (part number too small to read).'};
+  if(presAll&&colOk&&!ident) return {...base,state:'check',why:'Pressure values and colour agree with the standard, but the label shape / part number could not be confirmed. Compare with the reference picture.'};
   return {...base,state:'partial',why:'Not enough readable yet.'};
 }
 let live=false;
 function paintChecks(e){
   const set=(id,cls,txt)=>{const el=$(id); el.className=cls; el.querySelector('b').textContent=txt;};
-  if(!e||e.state==='wait'){set('cPart','','–');set('cCol','','–');set('cPres','','–');return;}
+  if(!e||e.state==='wait'){set('cPart','','–');set('cCol','','–');set('cPres','','–');set('cShape','','–');return;}
   const g=expected.g;
   set('cPart',e.partOk?'g':e.partBad?'r':'y',e.ident?e.ident+(e.partOk?' ✔':' ✖'):'not read');
   set('cCol',e.colOk?'g':e.colBad?'r':'y',e.col.toUpperCase()+' (brightness '+e.lumMed+')'+(e.colOk?' ✔':e.colBad?' ✖':' ?'));
+  set('cShape',e.shapeOk===true?'g':e.shapeOk===false?'y':'','' + (e.shape?(e.shape==='port'?'PORTRAIT':'LANDSCAPE')+(e.shapeOk?' ✔':' ?'):'unknown'));
   set('cPres',e.foreign.length?'r':e.presAll?'g':'y',(e.seen.length?e.seen.sort().join(' / '):'none read')+(e.foreign.length?' ✖':e.presAll?' ✔':' …'));
 }
 function banner(e){
@@ -397,23 +439,26 @@ $('btnLive').onclick=()=>{mode==='label'?(stopAll(),finishLive(true)):startLabel
 async function labLoop(){
   if(mode!=='label') return;
   if(video.readyState>=2&&video.videoWidth&&!workerBusy){
-    const W=video.videoWidth,H=video.videoHeight,r=ROI.lbl, rect={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h};
+    const W=video.videoWidth,H=video.videoHeight,r=ROI.lbl, box={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h};
     const f=document.createElement('canvas'); f.width=W; f.height=H; f.getContext('2d').drawImage(video,0,0);
+    const loc=locateAny(f,box,expected.g.colour); if(loc) loc.srcW=loc.w; const rect=loc||box;
     const lum=medianLum(f,rect); labFlip++;
     try{
       const step=labFlip%3, strip={x:rect.x,y:rect.y+rect.h*0.70,w:rect.w,h:rect.h*0.30};
       const txt=step===0?await ocrRun(preprocess(f,rect,1200),'6','0123456789PW ')          // whole label: pressure values
                         :await ocrRun(preprocess(f,strip,2200),step===1?'6':'11','0123456789PW ');   // bottom strip, enlarged: part number
       if(mode!=='label') return;
-      addFrame(txt,lum); showThumb(f,rect);
+      addFrame(txt,lum,loc); showThumb(f,rect); gauge(loc);
       const e=evaluateNow(); $('raw').textContent=agg.raw;
-      $('lblStatus').textContent='Frame '+agg.frames+' read… '+((performance.now()-labStart)/1000).toFixed(0)+' s';
+      $('lblStatus').textContent='Frame '+agg.frames+' read… '+((performance.now()-labStart)/1000).toFixed(0)+' s'+sizeMsg(loc);
       if((e.state==='ok'||e.state==='bad')&&(agg.frames>=1&&(e.state==='ok'||agg.frames>=2))){ stopAll(); finishLive(false); return; }
       if(performance.now()-labStart>12000){ stopAll(); finishLive(true); return; }
     }catch(er){$('lblStatus').textContent='OCR error: '+er.message; stopAll(); return;}
   }
   labTimer=setTimeout(labLoop,60);
 }
+function sizeMsg(loc){ if(!loc) return ' · label not found in the box – centre it and fill the box'; const px=Math.round(loc.w); return ' · label ≈ '+px+' px wide'+(px<550?' – TOO SMALL: move closer or zoom in':' ✔ size OK'); }
+function gauge(loc){ $('ocrSeen').textContent='OCR read: '+(agg.raw||'').replace(/\s+/g,' ').trim().slice(0,160); }
 function finishLive(timeout){
   live=false; const e=evaluateNow(); $('lblStatus').textContent=timeout?'Stopped – result so far shown below.':'Done.';
   if(navigator.vibrate) navigator.vibrate(80); logResult(e);
@@ -448,16 +493,18 @@ $('btnRead').onclick=async()=>{
   if(!snap||!expected){ if(!expected) $('lblStatus').textContent='Scan the AIS first.'; return; }
   $('btnRead').disabled=true; $('prog').style.display='block'; live=false; newAgg(); const t0=performance.now();
   try{
-    const rect=crop||{x:0,y:0,w:snap.width,h:snap.height}, lum=medianLum(snap,rect), WL='0123456789PW ';
+    const full={x:0,y:0,w:snap.width,h:snap.height}; let loc=null; const rect0=crop||full; const found=locateAny(snap,rect0,expected.g.colour); if(found){found.srcW=found.w; loc=found;}
+    if(!loc&&crop){loc={x:crop.x,y:crop.y,w:crop.w,h:crop.h,aspect:crop.h/crop.w,srcW:crop.w};}   // user's own box = the label
+    const rect=loc||rect0, lum=medianLum(snap,rect), WL='0123456789PW ';
     let txt=await ocrRun(preprocess(snap,rect,1400),'6',WL);                       // whole label: pressure values
     for(const [fr,psm] of [[0.22,'6'],[0.32,'7'],[0.32,'11']]){                    // bottom strip, enlarged: part number
       const strip={x:rect.x,y:rect.y+rect.h*(1-fr),w:rect.w,h:rect.h*fr};
       txt+='\n'+await ocrRun(preprocess(snap,strip,2200),psm,WL);
       if(findParts(txt).size) break;
     }
-    addFrame(txt,lum); agg.frames=1; agg.lum=[lum];
+    addFrame(txt,lum,loc); agg.frames=1; agg.lum=[lum]; gauge(loc);
     $('raw').textContent=txt; showThumb(snap,rect);
-    const e=evaluateNow(); $('lblStatus').textContent='Done ('+((performance.now()-t0)/1000).toFixed(1)+' s).'; logResult(e);
+    const e=evaluateNow(); $('lblStatus').textContent='Done ('+((performance.now()-t0)/1000).toFixed(1)+' s)'+sizeMsg(loc)+'.'; logResult(e);
   }catch(er){$('lblStatus').textContent='OCR error: '+er.message;}
   $('prog').style.display='none'; $('btnRead').disabled=false;
 };
