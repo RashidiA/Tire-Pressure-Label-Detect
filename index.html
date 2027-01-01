@@ -23,6 +23,7 @@ video,canvas.view{display:block;width:100%;height:auto}canvas.view{touch-action:
 .guide{position:absolute;border:3px solid #38bdf8;border-radius:10px;box-shadow:0 0 0 9999px rgba(0,0,0,.5);pointer-events:none;display:none}
 .guide.bar{left:6%;width:88%;top:36%;height:28%}
 .guide.lbl{left:12%;width:76%;top:12%;height:76%}
+.guide.pn{left:8%;width:84%;top:38%;height:24%}
 .guide span{position:absolute;left:50%;bottom:6px;transform:translateX(-50%);background:#38bdf8;color:#04202e;font:700 12px system-ui;padding:3px 10px;border-radius:99px;white-space:nowrap}
 .guide::before,.guide::after{content:"";position:absolute;width:22px;height:22px;border:4px solid #7dd3fc}
 .guide::before{left:-4px;top:-4px;border-right:0;border-bottom:0;border-radius:10px 0 0 0}.guide::after{right:-4px;bottom:-4px;border-left:0;border-top:0;border-radius:0 0 10px 0}
@@ -31,7 +32,7 @@ video,canvas.view{display:block;width:100%;height:auto}canvas.view{touch-action:
 .exp{display:grid;grid-template-columns:1fr 130px;gap:10px;align-items:start}
 .exp dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 10px;font-size:14px}.exp dt{color:var(--mut)}.exp dd{margin:0;font-weight:600}
 .exp img{width:130px;border-radius:6px;border:1px solid var(--line);background:#fff}
-.chk{display:grid;grid-template-columns:repeat(2,1fr);gap:8px;margin-top:8px}
+.chk{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .chk div{background:#0b1220;border:1px solid var(--line);border-radius:8px;padding:8px;font-size:12px;color:var(--mut)}
 .chk b{display:block;color:var(--tx);font-size:14px;margin-top:2px;word-break:break-all}
 .chk .g{border-color:var(--ok)}.chk .r{border-color:var(--bad)}.chk .y{border-color:var(--warn)}
@@ -93,14 +94,13 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
     <button class="sec" onclick="document.getElementById('lblFile').click()">Upload photo</button>
     <input id="lblFile" type="file" accept="image/*" hidden>
   </div>
-  <div class="hint">Fit the <b>whole label</b> inside the blue box, flat and sharp, no glare. After <i>Capture</i>, you may drag a box around the label (optional) and press <b>Read label</b>.</div>
+  <div class="hint"><b>Live check:</b> first show the whole label in the blue box (colour &amp; shape are measured), then the box switches: <b>zoom / move close until the tiny part number at the bottom of the label fills the box</b>. <b>Capture:</b> take a photo, drag a thin box around the part number, press Read label.</div>
   <div class="row"><button id="btnRead" disabled>🔎 Read label</button><button id="btnClearCrop" class="sec" disabled>Clear box</button></div>
   <progress id="prog" value="0" max="1" style="display:none"></progress>
   <div id="lblStatus" class="status"></div>
   <div class="chk" id="chk">
     <div id="cPart">Part number<b>–</b></div>
     <div id="cCol">Label colour<b>–</b></div>
-    <div id="cPres">Pressure values<b>–</b></div>
     <div id="cShape">Label shape<b>–</b></div>
   </div>
   <div class="row"><img id="thumb" alt="label crop"><span class="hint" id="thumbTxt"></span></div>
@@ -171,19 +171,6 @@ function lookup(model,opt){
   if(cc){const n=cands.filter(g=>g.country===cc); if(n.length) cands=n; else note='Option code “'+opt+'” country ('+cc+') is not listed for this model – using the model code only.';}
   return {groups:cands,note};
 }
-function hamming(a,b){let d=0;for(let i=0;i<a.length;i++) if(a[i]!==b[i]) d++;return d;}
-function findParts(text){           // returns Map part -> min mismatches (fuzzy window search)
-  const c=(text||'').toUpperCase().replace(/[^A-Z0-9]/g,''), out=new Map();
-  for(const p of PARTS){const maxMis=p.length>=10?2:1; let best=99;
-    for(let i=0;i+p.length<=c.length;i++){const d=hamming(c.substr(i,p.length),p); if(d<best)best=d; if(best===0)break;}
-    if(best<=maxMis) out.set(p,best);}
-  return out;
-}
-function findPressures(text){
-  const found=new Set(); (text||'').split(/[^0-9]+/).forEach(tok=>{
-    if(tok.length>=3&&tok.length%3===0){const ch=tok.match(/.{3}/g); if(ch.every(x=>KNOWN_P.includes(+x))) ch.forEach(x=>found.add(+x));}
-  }); return found;
-}
 function colourOf(med){return med>110?'white':'black';}
 
 /* ---------------- Camera ---------------- */
@@ -230,9 +217,9 @@ $('camSel').onchange=()=>{const m=mode; stopAll(); if(m==='bar') startScan(); el
 function setGuide(kind){
   const g=$('guide'); if(!kind){g.style.display='none';return;}
   g.className='guide '+kind; g.style.display='block';
-  $('guideLbl').textContent=kind==='bar'?'Fit the model barcode inside the blue box':'Fit the whole label inside the blue box';
+  $('guideLbl').textContent=kind==='bar'?'Fit the model barcode inside the blue box':kind==='pn'?'Zoom in: PART NUMBER inside the blue box':'Fit the whole label inside the blue box';
 }
-const ROI={bar:{x:.06,y:.36,w:.88,h:.28},lbl:{x:.12,y:.12,w:.76,h:.76}};
+const ROI={bar:{x:.06,y:.36,w:.88,h:.28},lbl:{x:.12,y:.12,w:.76,h:.76},pn:{x:.08,y:.38,w:.84,h:.24}};
 function stopAll(){ if(mode!=='snap') setGuide(null); mode='idle'; cancelAnimationFrame(rafId); clearTimeout(labTimer); $('btnScan').textContent='Start barcode scan'; $('btnLive').textContent='⚡ Live check label'; }
 
 /* ---------------- Step 1: AIS barcode ---------------- */
@@ -379,98 +366,138 @@ function locateLabel(src,rect,colour){
   return {x:rect.x+X0/s, y:rect.y+Y0/s, w:(X1-X0)/s, h:(Y1-Y0)/s, aspect:bh/bw};
 }
 
-/* ---------------- Step 3: label check ---------------- */
-let agg=null, labTimer=null, labStart=0, labFlip=0;
-function newAgg(){agg={frames:0,parts:new Map(),pres:new Map(),lum:[],asp:[],wpx:0,raw:''};}
+/* ---------------- Step 3: label check (colour + shape, then PART NUMBER) ---------------- */
+let agg=null, labTimer=null, labStart=0, phase='A', phaseStart=0, cyc=0, live=false;
+function newAgg(){agg={lum:[],asp:[],wpx:0,parts:new Map(),raw:'',ocrRuns:0};}
 newAgg();
-function addFrame(text,lum,loc){
-  agg.frames++; agg.lum.push(lum); agg.raw=text; if(loc){agg.asp.push(loc.aspect); agg.wpx=loc.srcW||agg.wpx;}
-  findParts(text).forEach((mis,p)=>{const o=agg.parts.get(p)||{n:0,best:9}; o.n++; o.best=Math.min(o.best,mis); agg.parts.set(p,o);});
-  findPressures(text).forEach(v=>agg.pres.set(v,(agg.pres.get(v)||0)+1));
+/* approximate substring search (edit distance) – tolerant to dropped / extra / wrong characters */
+function editFind(text,p){
+  let prev=new Int16Array(text.length+1);                       // row 0: free start anywhere in the text
+  for(let i=1;i<=p.length;i++){const cur=new Int16Array(text.length+1); cur[0]=i;
+    for(let j=1;j<=text.length;j++){const c=prev[j-1]+(p.charCodeAt(i-1)===text.charCodeAt(j-1)?0:1); cur[j]=Math.min(c,prev[j]+1,cur[j-1]+1);}
+    prev=cur;}
+  let m=99; for(let j=0;j<=text.length;j++) if(prev[j]<m) m=prev[j]; return m;
+}
+function findParts(text){
+  const c=(text||'').toUpperCase().replace(/[^A-Z0-9]/g,''), out=new Map();
+  if(c.length<6) return out;
+  for(const p of PARTS){const mx=p.length>=10?2:1, e=editFind(c,p); if(e<=mx) out.set(p,e);}
+  return out;
+}
+function addPartText(text){
+  agg.raw=(text||'').trim()||agg.raw; agg.ocrRuns++;
+  findParts(text).forEach((e,p)=>{const o=agg.parts.get(p)||{n:0,best:9}; o.n++; o.best=Math.min(o.best,e); agg.parts.set(p,o);});
 }
 function evaluate(){
-  if(!expected||!agg.frames) return {state:'wait'};
-  const g=expected.g, need=live?2:1;
-  const lumMed=agg.lum.slice().sort((a,b)=>a-b)[agg.lum.length>>1], col=colourOf(lumMed);
-  const colBad=(g.colour==='white'&&lumMed<80)||(g.colour==='black'&&lumMed>140), colOk=col===g.colour&&!colBad, colUnsure=!colOk&&!colBad;
-  // identified part number = most frequently seen, best match
-  let ident=null; [...agg.parts.entries()].sort((a,b)=>b[1].n-a[1].n||a[1].best-b[1].best).forEach(([p,o],i)=>{if(i===0)ident=p;});
-  const partOk=ident===g.part||expected.all.some(x=>x.part===ident), partBad=ident&&!partOk;
-  const seen=[...agg.pres.keys()], foreign=seen.filter(v=>!g.pres.includes(v)&&agg.pres.get(v)>=need);
-  const missing=g.pres.filter(v=>!agg.pres.has(v)), presAll=missing.length===0;
-  const aspects=agg.asp.slice().sort((a,b)=>a-b), asp=aspects.length?aspects[aspects.length>>1]:null;
+  if(!expected) return {state:'wait'};
+  const g=expected.g;
+  const L=agg.lum.slice().sort((a,b)=>a-b), lumMed=L.length?L[L.length>>1]:null, col=lumMed==null?null:colourOf(lumMed);
+  const colBad=lumMed!=null&&((g.colour==='white'&&lumMed<80)||(g.colour==='black'&&lumMed>140)), colOk=col===g.colour&&!colBad;
+  const A=agg.asp.slice().sort((a,b)=>a-b), asp=A.length?A[A.length>>1]:null;
   const shape=asp==null?null:(asp>1.0?'port':asp<0.85?'land':null), shapeOk=shape?shape===g.orient:null;
-  const base={lumMed,col,ident,seen,foreign,missing,colOk,colBad,colUnsure,partOk,partBad,presAll,shape,shapeOk,asp};
+  let ident=null; [...agg.parts.entries()].sort((a,b)=>b[1].n-a[1].n||a[1].best-b[1].best).forEach(([p],i)=>{if(i===0)ident=p;});
+  const partOk=!!ident&&expected.all.some(x=>x.part===ident), partBad=!!ident&&!partOk;
+  const base={lumMed,col,ident,colOk,colBad,partOk,partBad,shape,shapeOk,asp};
   if(partBad){const other=GROUPS.find(x=>x.part===ident); return {...base,state:'bad',why:'Label part no. '+ident+(other?' belongs to '+other.model+' ('+other.market+')':'')+' – expected '+g.part+'.'};}
   if(colBad) return {...base,state:'bad',why:'Label is '+col.toUpperCase()+' but the standard is '+g.colour.toUpperCase()+'.'};
-  if(foreign.length&&agg.frames>=need) return {...base,state:'bad',why:'Pressure value(s) '+foreign.join(', ')+' kPa on the label are not in the standard ('+g.pres.join('/')+').'};
-  if(partOk&&colOk) return {...base,state:'ok',why:'Part no. '+g.part+' read, '+g.colour+' label'+(presAll?', pressure values '+g.pres.join('/')+' kPa.':'.')};
-  if(shapeOk===false) return {...base,state:'check',why:'Label looks '+(shape==='port'?'PORTRAIT':'LANDSCAPE')+' but this model uses a '+(g.orient==='port'?'PORTRAIT':'LANDSCAPE')+' label – compare with the reference picture.'};
-  if(presAll&&colOk&&shapeOk===true&&!foreign.length) return {...base,state:'ok',why:'Identified by colour ('+g.colour+'), label shape and pressure values '+g.pres.join('/')+' kPa (part number too small to read).'};
-  if(presAll&&colOk&&!ident) return {...base,state:'check',why:'Pressure values and colour agree with the standard, but the label shape / part number could not be confirmed. Compare with the reference picture.'};
-  return {...base,state:'partial',why:'Not enough readable yet.'};
+  if(partOk&&colOk) return {...base,state:'ok',why:'Part no. '+g.part+' read on the label; '+g.colour+' label'+(shapeOk===false?' (shape looks different – check)':'')+'.'};
+  if(partOk) return {...base,state:'check',why:'Part no. '+g.part+' matches, but the label colour could not be confirmed ('+g.colour+' expected).'};
+  return {...base,state:'partial',why:'Part number not read yet.'};
 }
-let live=false;
 function paintChecks(e){
   const set=(id,cls,txt)=>{const el=$(id); el.className=cls; el.querySelector('b').textContent=txt;};
-  if(!e||e.state==='wait'){set('cPart','','–');set('cCol','','–');set('cPres','','–');set('cShape','','–');return;}
-  const g=expected.g;
-  set('cPart',e.partOk?'g':e.partBad?'r':'y',e.ident?e.ident+(e.partOk?' ✔':' ✖'):'not read');
-  set('cCol',e.colOk?'g':e.colBad?'r':'y',e.col.toUpperCase()+' (brightness '+e.lumMed+')'+(e.colOk?' ✔':e.colBad?' ✖':' ?'));
-  set('cShape',e.shapeOk===true?'g':e.shapeOk===false?'y':'','' + (e.shape?(e.shape==='port'?'PORTRAIT':'LANDSCAPE')+(e.shapeOk?' ✔':' ?'):'unknown'));
-  set('cPres',e.foreign.length?'r':e.presAll?'g':'y',(e.seen.length?e.seen.sort().join(' / '):'none read')+(e.foreign.length?' ✖':e.presAll?' ✔':' …'));
+  if(!e||e.state==='wait'){set('cPart','','–');set('cCol','','–');set('cShape','','–');return;}
+  set('cPart',e.partOk?'g':e.partBad?'r':'y',e.ident?e.ident+(e.partOk?' ✔':' ✖'):'not read yet');
+  set('cCol',e.colOk?'g':e.colBad?'r':'y',e.col?e.col.toUpperCase()+' (brightness '+e.lumMed+')'+(e.colOk?' ✔':e.colBad?' ✖':' ?'):'–');
+  set('cShape',e.shapeOk===true?'g':e.shapeOk===false?'y':'',e.shape?(e.shape==='port'?'PORTRAIT':'LANDSCAPE')+(e.shapeOk?' ✔':' ?'):'unknown');
 }
-function banner(e){
+function banner(e,final){
   const b=$('banner'); b.className='';
   if(!expected){b.innerHTML='Scan the AIS first…'; return;}
-  if(!e||e.state==='wait'||e.state==='partial'){b.innerHTML='Waiting for the label…<small>Expected: '+expected.g.model+' · '+expected.g.colour+' label · part '+expected.g.part+'</small>'; return;}
+  if(!e||e.state==='wait'||e.state==='partial'){
+    if(final){b.className='warn';b.innerHTML='⚠ CHECK BY EYE<small>Part number could not be read. Compare the label with the reference picture (part '+expected.g.part+').</small>';}
+    else b.innerHTML='Waiting for the label…<small>Expected: '+expected.g.model+' · '+expected.g.colour+' label · part no. '+expected.g.part+'</small>';
+    return;}
   if(e.state==='ok'){b.className='ok';b.innerHTML='✔ MATCH<small>'+expected.g.model+' – '+e.why+'</small>';}
   else if(e.state==='check'){b.className='warn';b.innerHTML='⚠ CHECK BY EYE<small>'+e.why+'</small>';}
   else {b.className='bad';b.innerHTML='✖ NOT MATCH<small>'+e.why+' STOP – call supervisor.</small>';}
 }
-function evaluateNow(){const e=evaluate(); paintChecks(e); banner(e); return e;}
+function evaluateNow(final){const e=evaluate(); paintChecks(e); banner(e,final); return e;}
+
+/* image preparation for tiny text: crop → enlarge → (unsharp) → contrast stretch / Sauvola binarisation */
+function prepText(src,rect,targetW,variant){
+  const scale=Math.min(6,targetW/rect.w), w=Math.max(8,Math.round(rect.w*scale)), h=Math.max(8,Math.round(rect.h*scale));
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
+  const im=x.getImageData(0,0,w,h), d=im.data, n=w*h; let g=new Float32Array(n);
+  for(let i=0;i<n;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+  const srt=Float32Array.from(g).sort(), med=srt[n>>1]; if(med<125) for(let i=0;i<n;i++) g[i]=255-g[i];     // dark text on light
+  if(variant.sharp){const o=new Float32Array(n), k=variant.sharp; for(let y=1;y<h-1;y++)for(let xx=1;xx<w-1;xx++){const i=y*w+xx; const v=g[i]*(1+4*k)-k*(g[i-1]+g[i+1]+g[i-w]+g[i+w]); o[i]=v<0?0:v>255?255:v;} g=o;}
+  const s2=Float32Array.from(g).sort(), lo=s2[(n*0.02)|0], hi=s2[(n*0.98)|0], span=Math.max(30,hi-lo);
+  for(let i=0;i<n;i++){const v=(g[i]-lo)*255/span; g[i]=v<0?0:v>255?255:v;}
+  if(variant.bin){   // Sauvola adaptive threshold (handles uneven lighting / glare)
+    const W1=w+1, I=new Float64Array(W1*(h+1)), I2=new Float64Array(W1*(h+1));
+    for(let y=0;y<h;y++){let rs=0,rs2=0;for(let xx=0;xx<w;xx++){const v=g[y*w+xx];rs+=v;rs2+=v*v;I[(y+1)*W1+xx+1]=I[y*W1+xx+1]+rs;I2[(y+1)*W1+xx+1]=I2[y*W1+xx+1]+rs2;}}
+    const r=Math.max(12,Math.min(60,Math.round(h*0.3))), o=new Float32Array(n);
+    for(let y=0;y<h;y++){const y0=Math.max(0,y-r),y1=Math.min(h,y+r+1);for(let xx=0;xx<w;xx++){const x0=Math.max(0,xx-r),x1=Math.min(w,xx+r+1),ar=(y1-y0)*(x1-x0);
+      const sm=(I[y1*W1+x1]-I[y0*W1+x1]-I[y1*W1+x0]+I[y0*W1+x0])/ar, s2v=(I2[y1*W1+x1]-I2[y0*W1+x1]-I2[y1*W1+x0]+I2[y0*W1+x0])/ar, sd=Math.sqrt(Math.max(0,s2v-sm*sm));
+      o[y*w+xx]=g[y*w+xx]>sm*(1+0.25*(sd/128-1))?255:0;}}
+    g=o;}
+  for(let i=0;i<n;i++){const v=g[i];d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255;} x.putImageData(im,0,0);
+  const pad=24,o=document.createElement('canvas'); o.width=w+2*pad; o.height=h+2*pad; const ox=o.getContext('2d'); ox.fillStyle='#fff'; ox.fillRect(0,0,o.width,o.height); ox.drawImage(c,pad,pad); return o;
+}
+const VARIANTS=[{sharp:0.6,bin:false,psm:'6'},{sharp:0.6,bin:true,psm:'6'},{sharp:0,bin:false,psm:'7'},{sharp:0.6,bin:false,psm:'11'},{sharp:0,bin:true,psm:'7'},{sharp:1.0,bin:false,psm:'6'}];
+const WL_PN='0123456789PW ';
+async function readPartNumber(src,rect,startVar){
+  // runs ONE variant on the rectangle and records any known part number it contains
+  const v=VARIANTS[(startVar||0)%VARIANTS.length];
+  const img=prepText(src,rect,2400,v), txt=await ocrRun(img,v.psm,WL_PN); addPartText(txt); return txt;
+}
+
+/* phases: A = find label, measure colour + shape (no OCR, fast)   B = read the part number with the label close / zoomed */
 async function startLabel(){
   stopAll(); stopBusy(); if(!expected){$('lblStatus').textContent='Scan the AIS (or type the code) first.';return;}
   if(!(await openCam())) return; snap=null; crop=null; $('btnRead').disabled=true; $('btnLiveCam').disabled=true;
-  mode='label'; live=true; newAgg(); labStart=performance.now(); setGuide('lbl'); $('btnLive').textContent='⏹ Stop';
-  $('lblStatus').textContent='Live check: keep the whole label inside the blue box, flat and sharp…'; getWorker().catch(()=>{}); labLoop();
+  mode='label'; live=true; newAgg(); phase='A'; phaseStart=performance.now(); labStart=phaseStart; cyc=0; setGuide('lbl'); $('btnLive').textContent='⏹ Stop';
+  $('lblStatus').textContent='Step A: show the WHOLE label inside the blue box…'; getWorker().catch(()=>{}); labLoop();
 }
 $('btnLive').onclick=()=>{mode==='label'?(stopAll(),finishLive(true)):startLabel();};
 async function labLoop(){
   if(mode!=='label') return;
   if(video.readyState>=2&&video.videoWidth&&!workerBusy){
-    const W=video.videoWidth,H=video.videoHeight,r=ROI.lbl, box={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h};
-    const f=document.createElement('canvas'); f.width=W; f.height=H; f.getContext('2d').drawImage(video,0,0);
-    const loc=locateAny(f,box,expected.g.colour); if(loc) loc.srcW=loc.w; const rect=loc||box;
-    const lum=medianLum(f,rect); labFlip++;
+    const W=video.videoWidth,H=video.videoHeight, f=document.createElement('canvas'); f.width=W; f.height=H; f.getContext('2d').drawImage(video,0,0);
     try{
-      const step=labFlip%3, strip={x:rect.x,y:rect.y+rect.h*0.70,w:rect.w,h:rect.h*0.30};
-      const txt=step===0?await ocrRun(preprocess(f,rect,1200),'6','0123456789PW ')          // whole label: pressure values
-                        :await ocrRun(preprocess(f,strip,2200),step===1?'6':'11','0123456789PW ');   // bottom strip, enlarged: part number
-      if(mode!=='label') return;
-      addFrame(txt,lum,loc); showThumb(f,rect); gauge(loc);
-      const e=evaluateNow(); $('raw').textContent=agg.raw;
-      $('lblStatus').textContent='Frame '+agg.frames+' read… '+((performance.now()-labStart)/1000).toFixed(0)+' s'+sizeMsg(loc);
-      if((e.state==='ok'||e.state==='bad')&&(agg.frames>=1&&(e.state==='ok'||agg.frames>=2))){ stopAll(); finishLive(false); return; }
-      if(performance.now()-labStart>12000){ stopAll(); finishLive(true); return; }
+      if(phase==='A'){
+        const r=ROI.lbl, box={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h}, loc=locateAny(f,box,expected.g.colour), rect=loc||box;
+        agg.lum.push(medianLum(f,rect)); if(loc){agg.asp.push(loc.aspect); agg.wpx=loc.w;}
+        evaluateNow(false); if(loc) showThumb(f,rect);
+        $('lblStatus').textContent='Step A: label '+(loc?'found (≈'+Math.round(loc.w)+' px wide)':'not found – centre it and fill the box');
+        if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: zoom / move close so the PART NUMBER (bottom of the label) fills the blue box…'; if(navigator.vibrate) navigator.vibrate(40); }
+      } else {
+        const r=ROI.pn, rect={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h};
+        showThumb(f,rect); const txt=await readPartNumber(f,rect,cyc++);
+        if(mode!=='label') return;
+        $('ocrSeen').textContent='OCR read: '+(txt||'').replace(/\s+/g,' ').trim().slice(0,120); $('raw').textContent=agg.raw;
+        const e=evaluateNow(false);
+        $('lblStatus').textContent='Step B: reading part number… try '+agg.ocrRuns+' · '+((performance.now()-phaseStart)/1000).toFixed(0)+' s'+(e.ident?' · saw '+e.ident:'');
+        if(e.state==='ok'||e.state==='bad'){ stopAll(); finishLive(false); return; }
+        if(performance.now()-phaseStart>25000){ stopAll(); finishLive(true); return; }
+      }
     }catch(er){$('lblStatus').textContent='OCR error: '+er.message; stopAll(); return;}
   }
-  labTimer=setTimeout(labLoop,60);
+  labTimer=setTimeout(labLoop,40);
 }
-function sizeMsg(loc){ if(!loc) return ' · label not found in the box – centre it and fill the box'; const px=Math.round(loc.w); return ' · label ≈ '+px+' px wide'+(px<550?' – TOO SMALL: move closer or zoom in':' ✔ size OK'); }
-function gauge(loc){ $('ocrSeen').textContent='OCR read: '+(agg.raw||'').replace(/\s+/g,' ').trim().slice(0,160); }
 function finishLive(timeout){
-  live=false; const e=evaluateNow(); $('lblStatus').textContent=timeout?'Stopped – result so far shown below.':'Done.';
+  live=false; const e=evaluateNow(true); $('lblStatus').textContent=timeout?'Stopped – result so far shown below.':'Done.';
   if(navigator.vibrate) navigator.vibrate(80); logResult(e);
 }
 function showThumb(src,rect){
-  const t=$('thumb'); const c=document.createElement('canvas'); const s=150/rect.w; c.width=150; c.height=Math.round(rect.h*s); c.getContext('2d').drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,c.width,c.height);
-  t.src=c.toDataURL('image/jpeg',.7); t.style.display='block'; $('thumbTxt').textContent='What the app is reading';
+  const t=$('thumb'); const c=document.createElement('canvas'); const s=Math.min(1,320/rect.w); c.width=Math.round(rect.w*s); c.height=Math.round(rect.h*s); c.getContext('2d').drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,c.width,c.height);
+  t.src=c.toDataURL('image/jpeg',.75); t.style.display='block'; $('thumbTxt').textContent='What the app is looking at';
 }
 /* snapshot path */
 function showSnap(c){
   snap=c; crop=null; stopAll(); closeCam(); mode='snap'; view.width=c.width; view.height=c.height; video.style.display='none'; view.style.display='block'; drawSnap();
-  $('btnRead').disabled=false; $('btnLiveCam').disabled=false; $('btnClearCrop').disabled=true; $('lblStatus').textContent='Captured. Optionally drag a box around the label, then press Read label.';
+  $('btnRead').disabled=false; $('btnLiveCam').disabled=false; $('btnClearCrop').disabled=true; $('lblStatus').textContent='Captured. For best results drag a thin box around the PART NUMBER, then press Read label.';
 }
 function drawSnap(){
   vctx.drawImage(snap,0,0);
@@ -482,29 +509,32 @@ $('btnSnap').onclick=async()=>{
     const c=await takeStill(); if(c) showSnap(c); else $('lblStatus').textContent='Camera not ready – try again.';
   }finally{ $('btnSnap').disabled=false; }
 };
-$('lblFile').onchange=async e=>{const f=e.target.files[0]; if(!f) return; const img=await loadImg(f); const s=Math.min(1,2400/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s); c.getContext('2d').drawImage(img,0,0,c.width,c.height); showSnap(c); e.target.value='';};
+$('lblFile').onchange=async e=>{const f=e.target.files[0]; if(!f) return; const img=await loadImg(f); const s=Math.min(1,3200/Math.max(img.width,img.height)); const c=document.createElement('canvas'); c.width=Math.round(img.width*s); c.height=Math.round(img.height*s); c.getContext('2d').drawImage(img,0,0,c.width,c.height); showSnap(c); e.target.value='';};
 $('btnLiveCam').onclick=async()=>{mode='idle';snap=null;crop=null;$('btnRead').disabled=true;$('btnLiveCam').disabled=true;await openCam();};
 $('btnClearCrop').onclick=()=>{crop=null;drawSnap();$('btnClearCrop').disabled=true;};
 function pt(e){const r=view.getBoundingClientRect();return{x:(e.clientX-r.left)*view.width/r.width,y:(e.clientY-r.top)*view.height/r.height};}
 view.addEventListener('pointerdown',e=>{if(!snap)return;view.setPointerCapture(e.pointerId);drag=pt(e);});
 view.addEventListener('pointermove',e=>{if(!drag)return;const p=pt(e);crop={x:Math.min(drag.x,p.x),y:Math.min(drag.y,p.y),w:Math.abs(p.x-drag.x),h:Math.abs(p.y-drag.y)};drawSnap();});
-view.addEventListener('pointerup',()=>{if(crop&&(crop.w<30||crop.h<30))crop=null;drag=null;drawSnap();$('btnClearCrop').disabled=!crop;});
+view.addEventListener('pointerup',()=>{if(crop&&(crop.w<30||crop.h<12))crop=null;drag=null;drawSnap();$('btnClearCrop').disabled=!crop;});
 $('btnRead').onclick=async()=>{
   if(!snap||!expected){ if(!expected) $('lblStatus').textContent='Scan the AIS first.'; return; }
   $('btnRead').disabled=true; $('prog').style.display='block'; live=false; newAgg(); const t0=performance.now();
   try{
-    const full={x:0,y:0,w:snap.width,h:snap.height}; let loc=null; const rect0=crop||full; const found=locateAny(snap,rect0,expected.g.colour); if(found){found.srcW=found.w; loc=found;}
-    if(!loc&&crop){loc={x:crop.x,y:crop.y,w:crop.w,h:crop.h,aspect:crop.h/crop.w,srcW:crop.w};}   // user's own box = the label
-    const rect=loc||rect0, lum=medianLum(snap,rect), WL='0123456789PW ';
-    let txt=await ocrRun(preprocess(snap,rect,1400),'6',WL);                       // whole label: pressure values
-    for(const [fr,psm] of [[0.22,'6'],[0.32,'7'],[0.32,'11']]){                    // bottom strip, enlarged: part number
-      const strip={x:rect.x,y:rect.y+rect.h*(1-fr),w:rect.w,h:rect.h*fr};
-      txt+='\n'+await ocrRun(preprocess(snap,strip,2200),psm,WL);
-      if(findParts(txt).size) break;
+    const full={x:0,y:0,w:snap.width,h:snap.height};
+    let strips=[];                                                  // rectangles to search for the part number
+    if(crop&&crop.w/crop.h>3){ strips=[crop]; agg.lum.push(medianLum(snap,crop)); }                 // user boxed the part number itself
+    else{
+      const rect0=crop||full, loc=locateAny(snap,rect0,expected.g.colour), lab=loc||rect0;
+      agg.lum.push(medianLum(snap,lab)); if(loc) agg.asp.push(loc.aspect); else if(crop) agg.asp.push(crop.h/crop.w);
+      for(const fr of [0.16,0.24,0.34]) strips.push({x:lab.x,y:lab.y+lab.h*(1-fr),w:lab.w,h:lab.h*fr});
+      showThumb(snap,lab);
     }
-    addFrame(txt,lum,loc); agg.frames=1; agg.lum=[lum]; gauge(loc);
-    $('raw').textContent=txt; showThumb(snap,rect);
-    const e=evaluateNow(); $('lblStatus').textContent='Done ('+((performance.now()-t0)/1000).toFixed(1)+' s)'+sizeMsg(loc)+'.'; logResult(e);
+    let txt='';
+    outer: for(const st of strips){ for(let v=0;v<VARIANTS.length;v++){
+      $('lblStatus').textContent='Reading part number… ('+(agg.ocrRuns+1)+')'; $('prog').value=Math.min(1,agg.ocrRuns/12);
+      txt=await readPartNumber(snap,st,v); if(evaluate().state==='ok'||evaluate().state==='bad') break outer; if(performance.now()-t0>45000) break outer; } }
+    $('raw').textContent=agg.raw; $('ocrSeen').textContent='OCR read: '+(agg.raw||'').replace(/\s+/g,' ').trim().slice(0,120);
+    const e=evaluateNow(true); $('lblStatus').textContent='Done ('+((performance.now()-t0)/1000).toFixed(1)+' s, '+agg.ocrRuns+' reads).'; logResult(e);
   }catch(er){$('lblStatus').textContent='OCR error: '+er.message;}
   $('prog').style.display='none'; $('btnRead').disabled=false;
 };
@@ -513,7 +543,7 @@ $('btnRead').onclick=async()=>{
 let lastKey='';
 function logResult(e){
   if(!expected||!e||e.state==='wait') return; const res=e.state==='ok'?'MATCH':e.state==='bad'?'NOT MATCH':'CHECK';
-  const key=$('aisCode').value+'|'+(e.ident||'')+'|'+res+'|'+agg.frames; if(key===lastKey) return; lastKey=key;
+  const key=$('aisCode').value+'|'+(e.ident||'')+'|'+res+'|'+agg.ocrRuns; if(key===lastKey) return; lastKey=key;
   logRows.unshift({t:new Date().toLocaleString(),op:$('opId').value,ais:$('aisCode').value,model:expected.g.model+' / '+expected.all.map(x=>x.market).join(' | '),part:e.ident||'',col:e.col||'',res,why:e.why||''});
   renderLog(); try{localStorage.setItem('tyrelog',JSON.stringify(logRows.slice(0,300)));}catch(x){}
 }
