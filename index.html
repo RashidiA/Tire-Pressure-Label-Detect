@@ -62,6 +62,7 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
   <div class="row">
     <select id="camSel"><option>Loading cameras…</option></select>
     <button id="btnCam" class="sec">Refresh</button>
+    <button id="btnFocus" class="sec">🎯 Refocus</button>
   </div>
   <div class="row"><label class="hint"><input type="checkbox" id="autoStart" checked> Auto-start barcode scan (page open / next vehicle)</label>
   <label class="hint"><input type="checkbox" id="autoLabel" checked> Auto-start label check after barcode</label></div>
@@ -96,10 +97,11 @@ progress{width:100%;height:8px}details summary{cursor:pointer;color:var(--mut);f
     <button class="sec" onclick="document.getElementById('lblFile').click()">Upload photo</button>
     <input id="lblFile" type="file" accept="image/*" hidden>
   </div>
-  <div class="hint"><b>Live check:</b> first show the whole label in the blue box (colour &amp; shape are measured), then the box switches: <b>zoom / move close until the tiny part number at the bottom of the label fills the box</b>. <b>Capture:</b> take a photo, drag a thin box around the part number, press Read label.</div>
+  <div class="hint"><b>Live check:</b> first show the whole label in the blue box (colour &amp; shape are measured), then the box switches: <b>keep ~20–30 cm away (phones cannot focus closer than ~10–15 cm – too close = blurry) and use zoom / the zoom slider until the tiny part number fills the box</b>. Tap the picture or press 🎯 Refocus if the Focus bar is low. <b>Capture:</b> take a photo, drag a thin box around the part number, press Read label.</div>
   <div class="row"><button id="btnRead" disabled>🔎 Read label</button><button id="btnClearCrop" class="sec" disabled>Clear box</button></div>
   <progress id="prog" value="0" max="1" style="display:none"></progress>
   <div id="lblStatus" class="status"></div>
+  <div class="row" id="focusRow" style="display:none"><span class="hint">Focus</span><progress id="focusBar" value="0" max="100" style="flex:1"></progress><span class="hint" id="focusTxt"></span></div>
   <div class="chk" id="chk">
     <div id="cPart">Part number<b>–</b></div>
     <div id="cCol">Label colour<b>–</b></div>
@@ -204,6 +206,17 @@ async function setupTrack(){
   }catch(e){}
 }
 $('zoom').addEventListener('input',async e=>{ $('zoomVal').textContent=(+e.target.value).toFixed(1)+'×'; try{await stream.getVideoTracks()[0].applyConstraints({advanced:[{zoom:+e.target.value}]});}catch(x){} });
+async function refocus(px,py){
+  if(!stream) return; const tr=stream.getVideoTracks()[0]; let cap={}; try{cap=tr.getCapabilities();}catch(e){}
+  try{
+    const adv={}; if(cap.focusMode&&cap.focusMode.includes('single-shot')) adv.focusMode='single-shot'; else if(cap.focusMode&&cap.focusMode.includes('manual')) adv.focusMode='manual';
+    if(px!=null&&cap.pointsOfInterest) adv.pointsOfInterest=[{x:px,y:py}];
+    if(Object.keys(adv).length){ await tr.applyConstraints({advanced:[adv]}); await sleep(1300); }
+    if(cap.focusMode&&cap.focusMode.includes('continuous')) await tr.applyConstraints({advanced:[{focusMode:'continuous'}]});
+  }catch(e){}
+}
+$('btnFocus').onclick=()=>refocus();
+video.addEventListener('click',e=>{const r=video.getBoundingClientRect(); refocus((e.clientX-r.left)/r.width,(e.clientY-r.top)/r.height);});
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 async function takeStill(){            // full-resolution photo when the browser supports it, else the video frame
   if(stream&&'ImageCapture' in window){
@@ -416,7 +429,8 @@ function editFind(text,p){
 function findParts(text){
   const c=(text||'').toUpperCase().replace(/[^A-Z0-9]/g,''), out=new Map();
   if(c.length<6) return out;
-  for(const p of PARTS){const mx=p.length>=10?2:1, e=editFind(c,p); if(e<=mx) out.set(p,e);}
+  const LOOK={O:'0',Q:'0',D:'0',I:'1',L:'1',S:'5',B:'8',Z:'2',G:'6',T:'7'}, cm=c.replace(/[OQDILSBZGT]/g,ch=>LOOK[ch]);   // digit look-alikes
+  for(const p of PARTS){const mx=p.length>=10?2:1; let e=editFind(c,p); if(/^\d+$/.test(p)) e=Math.min(e,editFind(cm,p)); if(e<=mx) out.set(p,e);}
   return out;
 }
 function addPartText(text){
@@ -460,6 +474,19 @@ function banner(e,final){
 function evaluateNow(final){const e=evaluate(); paintChecks(e); banner(e,final); return e;}
 
 /* image preparation for tiny text: crop → enlarge → (unsharp) → contrast stretch / Sauvola binarisation */
+let bestFocus=1;
+function focusScore(src,rect){        // variance of the Laplacian on a small copy: higher = sharper
+  const w=Math.min(360,Math.round(rect.w)), h=Math.max(8,Math.round(rect.h*w/rect.w)), c=document.createElement('canvas'); c.width=w; c.height=h;
+  const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h); const d=x.getImageData(0,0,w,h).data, g=new Float32Array(w*h);
+  for(let i=0;i<w*h;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
+  let s=0,s2=0,n=0; for(let y=1;y<h-1;y++)for(let xx=1;xx<w-1;xx++){const i=y*w+xx,l=4*g[i]-g[i-1]-g[i+1]-g[i-w]-g[i+w]; s+=l; s2+=l*l; n++;}
+  return n?s2/n-(s/n)*(s/n):0;
+}
+function showFocus(sc){
+  bestFocus=Math.max(bestFocus*0.995,sc,1); const pct=Math.round(100*Math.min(1,sc/bestFocus));
+  $('focusRow').style.display='flex'; $('focusBar').value=pct; $('focusTxt').textContent=pct>=80?'sharp ✔':pct>=50?'soft – hold still / refocus':'BLURRY – move back a little';
+  return pct;
+}
 function prepText(src,rect,targetW,variant){
   const scale=Math.min(6,targetW/rect.w), w=Math.max(8,Math.round(rect.w*scale)), h=Math.max(8,Math.round(rect.h*scale));
   const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
@@ -480,12 +507,13 @@ function prepText(src,rect,targetW,variant){
   for(let i=0;i<n;i++){const v=g[i];d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255;} x.putImageData(im,0,0);
   const pad=24,o=document.createElement('canvas'); o.width=w+2*pad; o.height=h+2*pad; const ox=o.getContext('2d'); ox.fillStyle='#fff'; ox.fillRect(0,0,o.width,o.height); ox.drawImage(c,pad,pad); return o;
 }
-const VARIANTS=[{sharp:0.6,bin:false,psm:'6'},{sharp:0.6,bin:true,psm:'6'},{sharp:0,bin:false,psm:'7'},{sharp:0.6,bin:false,psm:'11'},{sharp:0,bin:true,psm:'7'},{sharp:1.0,bin:false,psm:'6'}];
+const VARIANTS=[{sharp:0.6,bin:false,psm:'6'},{sharp:0.6,bin:true,psm:'6'},{sharp:0,bin:false,psm:'7'},{sharp:0.6,bin:false,psm:'11'},{sharp:0,bin:true,psm:'7'},{sharp:1.0,bin:false,psm:'6'},{sharp:0.6,bin:false,psm:'6',wl:'ALN'},{sharp:0.6,bin:true,psm:'11',wl:'ALN'}];
+const WL_ALN='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ ';
 const WL_PN='0123456789PW ';
 async function readPartNumber(src,rect,startVar){
   // runs ONE variant on the rectangle and records any known part number it contains
   const v=VARIANTS[(startVar||0)%VARIANTS.length];
-  const img=prepText(src,rect,2400,v), txt=await ocrRun(img,v.psm,WL_PN); addPartText(txt); return txt;
+  const img=prepText(src,rect,2400,v), txt=await ocrRun(img,v.psm,v.wl==='ALN'?WL_ALN:WL_PN); addPartText(txt); return txt;
 }
 
 /* phases: A = find label, measure colour + shape (no OCR, fast)   B = read the part number with the label close / zoomed */
@@ -506,14 +534,15 @@ async function labLoop(){
         agg.lum.push(medianLum(f,rect)); if(loc){agg.asp.push(loc.aspect); agg.wpx=loc.w;}
         evaluateNow(false); if(loc) showThumb(f,rect);
         $('lblStatus').textContent='Step A: label '+(loc?'found (≈'+Math.round(loc.w)+' px wide)':'not found – centre it and fill the box');
-        if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: zoom / move close so the PART NUMBER (bottom of the label) fills the blue box…'; if(navigator.vibrate) navigator.vibrate(40); }
+        if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: from ~20–30 cm, zoom so the PART NUMBER (bottom of the label) fills the blue box – watch the Focus bar…'; bestFocus=1; if(navigator.vibrate) navigator.vibrate(40); }
       } else {
-        const r=ROI.pn, rect={x:W*r.x,y:H*r.y,w:W*r.w,h:H*r.h};
-        showThumb(f,rect); const txt=await readPartNumber(f,rect,cyc++);
+        const AREAS=[ROI.pn,{x:.05,y:.5,w:.9,h:.5},{x:.05,y:.22,w:.9,h:.56},{x:0,y:0,w:1,h:1}], ar=AREAS[cyc%AREAS.length], rect={x:W*ar.x,y:H*ar.y,w:W*ar.w,h:H*ar.h};
+        const fpct=showFocus(focusScore(f,{x:W*ROI.pn.x,y:H*ROI.pn.y,w:W*ROI.pn.w,h:H*ROI.pn.h}));
+        showThumb(f,rect); const txt=await readPartNumber(f,rect,cyc+Math.floor(cyc/AREAS.length)); cyc++;
         if(mode!=='label') return;
         $('ocrSeen').textContent='OCR read: '+(txt||'').replace(/\s+/g,' ').trim().slice(0,120); $('raw').textContent=agg.raw;
-        const e=evaluateNow(false);
-        $('lblStatus').textContent='Step B: reading part number… try '+agg.ocrRuns+' · '+((performance.now()-phaseStart)/1000).toFixed(0)+' s'+(e.ident?' · saw '+e.ident:'');
+        const e=evaluateNow(false), secs=(performance.now()-phaseStart)/1000;
+        $('lblStatus').textContent='Step B: reading part number… try '+agg.ocrRuns+' · '+secs.toFixed(0)+' s'+(e.ident?' · saw '+e.ident:'')+(secs>6&&!e.ident?(fpct<50?' · IMAGE BLURRY: move back ~20–30 cm, zoom in, tap the screen to refocus':' · no part number yet: keep the label flat, avoid glare, put the bottom text in the blue box'):'');
         if(e.state==='ok'||e.state==='bad'){ stopAll(); finishLive(false); return; }
         if(performance.now()-phaseStart>25000){ stopAll(); finishLive(true); return; }
       }
@@ -522,7 +551,7 @@ async function labLoop(){
   labTimer=setTimeout(labLoop,40);
 }
 function finishLive(timeout){
-  live=false; const e=evaluateNow(true); $('lblStatus').textContent=timeout?'Stopped – result so far shown below.':'Done.';
+  live=false; $('focusRow').style.display='none'; const e=evaluateNow(true); $('lblStatus').textContent=timeout?'Stopped – result so far shown below.':'Done.';
   if(navigator.vibrate) navigator.vibrate(80); logResult(e);
 }
 function showThumb(src,rect){
