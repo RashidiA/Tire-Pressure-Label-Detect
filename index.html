@@ -445,7 +445,8 @@ function evaluate(){
   const A=agg.asp.slice().sort((a,b)=>a-b), asp=A.length?A[A.length>>1]:null;
   const shape=asp==null?null:(asp>1.0?'port':asp<0.85?'land':null), shapeOk=shape?shape===g.orient:null;
   let ident=null; [...agg.parts.entries()].sort((a,b)=>b[1].n-a[1].n||a[1].best-b[1].best).forEach(([p],i)=>{if(i===0)ident=p;});
-  const partOk=!!ident&&expected.all.some(x=>x.part===ident), partBad=!!ident&&!partOk;
+  const idInfo=ident?agg.parts.get(ident):null, solid=!!idInfo&&(idInfo.best<=1||idInfo.n>=2);      // one near-exact read, or two independent reads
+  const partOk=solid&&expected.all.some(x=>x.part===ident), partBad=solid&&!partOk;
   const base={lumMed,col,ident,colOk,colBad,partOk,partBad,shape,shapeOk,asp};
   if(partBad){const other=GROUPS.find(x=>x.part===ident); return {...base,state:'bad',why:'Label part no. '+ident+(other?' belongs to '+other.model+' ('+other.market+')':'')+' – expected '+g.part+'.'};}
   if(colBad) return {...base,state:'bad',why:'Label is '+col.toUpperCase()+' but the standard is '+g.colour.toUpperCase()+'.'};
@@ -492,9 +493,10 @@ function prepText(src,rect,targetW,variant){
   const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.imageSmoothingQuality='high'; x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
   const im=x.getImageData(0,0,w,h), d=im.data, n=w*h; let g=new Float32Array(n);
   for(let i=0;i<n;i++) g[i]=0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2];
-  const srt=Float32Array.from(g).sort(), med=srt[n>>1], inv=(variant.inv!==undefined)?variant.inv:(med<125); if(inv) for(let i=0;i<n;i++) g[i]=255-g[i];     // dark text on light (polarity taken from the expected label colour when known – a dark car panel in view must not flip it)
+  const H1=new Uint32Array(256); for(let i=0;i<n;i++) H1[g[i]|0]++; const pctl=q=>{let c=0,t=n*q;for(let v=0;v<256;v++){c+=H1[v];if(c>=t)return v;}return 255;};
+  const med=pctl(0.5), inv=(variant.inv!==undefined)?variant.inv:(med<125); if(inv) for(let i=0;i<n;i++) g[i]=255-g[i];     // dark text on light (polarity taken from the expected label colour when known – a dark car panel in view must not flip it)
   if(variant.sharp){const o=new Float32Array(n), k=variant.sharp; for(let y=1;y<h-1;y++)for(let xx=1;xx<w-1;xx++){const i=y*w+xx; const v=g[i]*(1+4*k)-k*(g[i-1]+g[i+1]+g[i-w]+g[i+w]); o[i]=v<0?0:v>255?255:v;} g=o;}
-  const s2=Float32Array.from(g).sort(), lo=s2[(n*0.02)|0], hi=s2[(n*0.98)|0], span=Math.max(30,hi-lo);
+  const H2=new Uint32Array(256); for(let i=0;i<n;i++) H2[Math.min(255,Math.max(0,g[i]|0))]++; const pc2=q=>{let c=0,t=n*q;for(let v=0;v<256;v++){c+=H2[v];if(c>=t)return v;}return 255;}; const lo=pc2(0.02), hi=pc2(0.98), span=Math.max(30,hi-lo);
   for(let i=0;i<n;i++){const v=(g[i]-lo)*255/span; g[i]=v<0?0:v>255?255:v;}
   if(variant.bin){   // Sauvola adaptive threshold (handles uneven lighting / glare)
     const W1=w+1, I=new Float64Array(W1*(h+1)), I2=new Float64Array(W1*(h+1));
@@ -507,20 +509,78 @@ function prepText(src,rect,targetW,variant){
   for(let i=0;i<n;i++){const v=g[i];d[i*4]=d[i*4+1]=d[i*4+2]=v;d[i*4+3]=255;} x.putImageData(im,0,0);
   const pad=24,o=document.createElement('canvas'); o.width=w+2*pad; o.height=h+2*pad; const ox=o.getContext('2d'); ox.fillStyle='#fff'; ox.fillRect(0,0,o.width,o.height); ox.drawImage(c,pad,pad); return o;
 }
-const VARIANTS=[{sharp:0.6,bin:false,psm:'6'},{sharp:0.6,bin:true,psm:'6'},{sharp:0,bin:false,psm:'7'},{sharp:0.6,bin:false,psm:'11'},{sharp:0,bin:true,psm:'7'},{sharp:1.0,bin:false,psm:'6'},{sharp:0.6,bin:false,psm:'6',wl:'ALN'},{sharp:0.6,bin:true,psm:'11',wl:'ALN'}];
-const WL_ALN='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ ';
+const VARIANTS=[                           // EXP = OCR may only use the characters of the part number expected for this car
+  {sharp:0.6,bin:false,psm:'6',wl:'EXP'},{sharp:0.6,bin:true,psm:'6',wl:'EXP'},{sharp:0,bin:false,psm:'7',wl:'EXP'},
+  {sharp:0.6,bin:false,psm:'11',wl:'EXP'},{sharp:0,bin:true,psm:'7',wl:'EXP'},{sharp:1.0,bin:false,psm:'6',wl:'EXP'},
+  {sharp:0.6,bin:false,psm:'6'},{sharp:0.6,bin:true,psm:'11'},{sharp:0.6,bin:false,psm:'6',wl:'ALN'}];
 const WL_PN='0123456789PW ';
-async function readPartNumber(src,rect,startVar){
-  // runs ONE variant on the rectangle and records any known part number it contains
-  const v=VARIANTS[(startVar||0)%VARIANTS.length];
-  const inv=expected?(expected.g.colour==='black'):undefined, img=prepText(src,rect,2400,{...v,inv}), txt=await ocrRun(img,v.psm,v.wl==='ALN'?WL_ALN:WL_PN); addPartText(txt); return txt;
+const WL_ALN='0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ ';
+function wlExp(){ return expected?([...new Set(expected.g.part.split(''))].join('')+' '):WL_PN; }
+function searchRegions(f,W,H){
+  const regs=[], lab=locateAny(f,{x:0,y:0,w:W,h:H},expected.g.colour);
+  if(lab&&lab.w*lab.h<0.85*W*H) [0.18,0.28,0.40].forEach(fr=>regs.push({x:lab.x,y:lab.y+lab.h*(1-fr),w:lab.w,h:lab.h*fr}));   // bottom strips of the located label
+  const bh=H*0.24; for(let k=0;k<6;k++) regs.push({x:0,y:k*(H-bh)/5,w:W,h:bh});                                                  // bands over the whole frame (label zoomed / anywhere)
+  return regs;
+}
+/* find the text lines inside a region (so each line can be enlarged to the right size and read on its own) */
+function textLines(src,rect,inv){
+  const w=Math.min(480,Math.round(rect.w)), sx=w/rect.w, h=Math.max(8,Math.round(rect.h*sx));
+  const c=document.createElement('canvas'); c.width=w; c.height=h; const x=c.getContext('2d',{willReadFrequently:true}); x.drawImage(src,rect.x,rect.y,rect.w,rect.h,0,0,w,h);
+  const d=x.getImageData(0,0,w,h).data, n=w*h, g=new Uint8Array(n), hist=new Uint32Array(256);
+  for(let i=0;i<n;i++){let v=(0.299*d[i*4]+0.587*d[i*4+1]+0.114*d[i*4+2])|0; if(inv)v=255-v; g[i]=v; hist[v]++;}
+  let sum=0; for(let t=0;t<256;t++) sum+=t*hist[t]; let sB=0,wB=0,best=-1,thr=128;
+  for(let t=0;t<256;t++){wB+=hist[t]; if(!wB) continue; const wF=n-wB; if(!wF) break; sB+=t*hist[t]; const mB=sB/wB,mF=(sum-sB)/wF,v=wB*wF*(mB-mF)*(mB-mF); if(v>best){best=v;thr=t;}}
+  const T=thr*0.92, rowF=new Float32Array(h);                                     // dark pixels = ink
+  for(let y=0;y<h;y++){let k=0; for(let xx=0;xx<w;xx++) if(g[y*w+xx]<T) k++; rowF[y]=k/w;}
+  const sm=new Float32Array(h); for(let y=0;y<h;y++){let a=0,c2=0; for(let k=-1;k<=1;k++){const yy=y+k; if(yy>=0&&yy<h){a+=rowF[yy];c2++;}} sm[y]=a/c2;}
+  const isText=y=>sm[y]>0.015&&sm[y]<0.5;                                          // rows with some ink but not a solid dark band (car panel / border)
+  const runs=[]; let y=0; while(y<h){ if(!isText(y)){y++;continue;} let y0=y; while(y<h&&isText(y)) y++; runs.push([y0,y-1]); }
+  const merged=[]; runs.forEach(r=>{const l=merged[merged.length-1]; if(l&&r[0]-l[1]<=2) l[1]=r[1]; else merged.push([...r]);});
+  const out=[];
+  merged.forEach(([a0,a1])=>{
+    let mx=0; for(let yy=a0;yy<=a1;yy++) if(sm[yy]>mx) mx=sm[yy];
+    let c0=-1,c1=-1; for(let yy=a0;yy<=a1;yy++) if(sm[yy]>=0.4*mx){ if(c0<0)c0=yy; c1=yy; }   // core rows = real text body (ignores border / panel fringes)
+    const ch=c1-c0+1; if(ch<4||ch>h*0.4) return;
+    const need=Math.max(2,ch*0.15); let xmin=w,xmax=-1;
+    for(let xx=0;xx<w;xx++){let k=0; for(let yy=c0;yy<=c1;yy++) if(g[yy*w+xx]<T) k++; if(k>=need){ if(xx<xmin)xmin=xx; xmax=xx; }}
+    if(xmax<0||xmax-xmin<w*0.06) return;
+    const padY=ch*0.6, padX=Math.max(6,(xmax-xmin)*0.04), lh=ch/sx, x0=Math.max(0,xmin-padX), x1=Math.min(w,xmax+1+padX), yA=Math.max(0,c0-padY), yB=Math.min(h,c1+1+padY);
+    // tilt estimate: the slope (dy/dx) that makes the ink rows pile up most sharply
+    let bestS=0,bestV=-1; const ya=Math.max(0,Math.round(c0-ch)), yb=Math.min(h-1,Math.round(c1+ch)), xc=(xmin+xmax)/2, bins=new Float32Array(h*2+4);
+    for(let sl=-0.14;sl<=0.1401;sl+=0.01){ bins.fill(0);
+      for(let yy=ya;yy<=yb;yy++)for(let xx=Math.round(xmin);xx<=xmax;xx++) if(g[yy*w+xx]<T){ const r=Math.round(yy-sl*(xx-xc))+h; if(r>=0&&r<bins.length) bins[r]++; }
+      let v=0; for(let i=0;i<bins.length;i++) v+=bins[i]*bins[i]; if(v>bestV){bestV=v;bestS=sl;} }
+    const extra=Math.abs(bestS)*(x1-x0);                                       // rows the tilted line sweeps over
+    const yA2=Math.max(0,yA-extra/2), yB2=Math.min(h,yB+extra/2);
+    out.push({x:rect.x+x0/sx, y:rect.y+yA2/sx, w:(x1-x0)/sx, h:(yB2-yA2)/sx, lineH:lh, slope:bestS});});
+  return out.sort((a,b)=>b.y-a.y);                                                  // bottom-most first
+}
+const LVARS=[{sharp:0.6,bin:false,psm:'7',wl:'EXP'},{sharp:0,bin:false,psm:'7',wl:'EXP'},{sharp:0.6,bin:true,psm:'7',wl:'EXP'},{sharp:0.6,bin:false,psm:'13',wl:'EXP'},{sharp:0.6,bin:false,psm:'7'},{sharp:0.6,bin:false,psm:'7',wl:'ALN'}];
+let lvIdx=0;
+async function readLine(src,ln){
+  const v=LVARS[lvIdx++%LVARS.length], sc=Math.max(0.3,Math.min(5,44/Math.max(6,ln.lineH)));   // enlarge/shrink so the digits are ~44 px high
+  const targetW=Math.max(300,Math.min(2800,ln.w*sc)), inv=expected?(expected.g.colour==='black'):undefined;
+  (window.__dbg=window.__dbg||[]).push({v:lvIdx%LVARS.length,w:Math.round(ln.w),h:Math.round(ln.h),y:Math.round(ln.y),sc:+sc.toFixed(2),lh:Math.round(ln.lineH)});
+  let s2=src, r2=ln, tw=targetW;
+  if(Math.abs(ln.slope||0)>=0.02){                                           // straighten a tilted line before OCR
+    const cw=Math.max(8,Math.round(ln.w*sc)), chh=Math.max(8,Math.round(ln.h*sc)), cc=document.createElement('canvas'); cc.width=cw; cc.height=chh;
+    const cx=cc.getContext('2d'); cx.fillStyle=inv?'#000':'#fff'; cx.fillRect(0,0,cw,chh); cx.imageSmoothingQuality='high';
+    cx.translate(cw/2,chh/2); cx.rotate(-Math.atan(ln.slope)); cx.scale(sc,sc); cx.drawImage(src,-(ln.x+ln.w/2),-(ln.y+ln.h/2));
+    s2=cc; r2={x:0,y:0,w:cw,h:chh}; tw=cw;
+  }
+  const img=prepText(s2,r2,tw,{...v,inv}), txt=await ocrRun(img,v.psm,v.wl==='ALN'?WL_ALN:v.wl==='EXP'?wlExp():WL_PN); addPartText(txt); return txt;
+}
+async function readRegionLines(src,region,maxLines){                // reads the lines of a region one by one; stops early when the result is decided
+  const inv=expected?(expected.g.colour==='black'):false, lines=textLines(src,region,inv).slice(0,maxLines); let last='';
+  for(const ln of lines){ if(mode==='idle'&&phase==='B'&&live) break; last=await readLine(src,ln); const e=evaluate(); if(e.state==='ok'||e.state==='bad') break; }
+  return {last,n:lines.length,lines};
 }
 
 /* phases: A = find label, measure colour + shape (no OCR, fast)   B = read the part number with the label close / zoomed */
 async function startLabel(){
   stopAll(); stopBusy(); if(!expected){$('lblStatus').textContent='Scan the AIS (or type the code) first.';return;}
   if(!(await openCam())) return; snap=null; crop=null; $('btnRead').disabled=true; $('btnLiveCam').disabled=true;
-  mode='label'; live=true; newAgg(); phase='A'; phaseStart=performance.now(); labStart=phaseStart; cyc=0; setGuide('lbl'); $('btnLive').textContent='⏹ Stop';
+  mode='label'; live=true; newAgg(); lvIdx=0; window.__dbg=[]; phase='A'; phaseStart=performance.now(); labStart=phaseStart; cyc=0; setGuide('lbl'); $('btnLive').textContent='⏹ Stop';
   $('lblStatus').textContent='Step A: show the WHOLE label inside the blue box…'; getWorker().catch(()=>{}); labLoop();
 }
 $('btnLive').onclick=()=>{mode==='label'?(stopAll(),finishLive(true)):startLabel();};
@@ -536,14 +596,15 @@ async function labLoop(){
         $('lblStatus').textContent='Step A: label '+(loc?'found (≈'+Math.round(loc.w)+' px wide)':'not found – centre it and fill the box');
         if((agg.lum.length>=6&&agg.asp.length>=4)||performance.now()-phaseStart>6000){ phase='B'; phaseStart=performance.now(); setGuide('pn'); $('lblStatus').textContent='Step B: keep the label flat and its BOTTOM EDGE with the part number inside the blue box; make the text big with zoom – watch the Focus bar…'; bestFocus=1; if(navigator.vibrate) navigator.vibrate(40); }
       } else {
-        const lab=locateAny(f,{x:0,y:0,w:W,h:H},expected.g.colour)||{x:0,y:0,w:W,h:H}, FR=[0.18,0.28,0.40,0.55], fr=FR[cyc%FR.length];
-        const rect={x:lab.x,y:lab.y+lab.h*(1-fr),w:lab.w,h:lab.h*fr}, AREAS=FR;        // bottom strip of the label (where the part number is)
+        const lab=locateAny(f,{x:0,y:0,w:W,h:H},expected.g.colour), useLab=lab&&lab.w*lab.h<0.85*W*H;
+        const fr=[0.4,0.6,1][cyc%3]; cyc++;                                            // lower 40 % of the label, then 60 %, then everything in view
+        const region=useLab?{x:lab.x,y:lab.y+lab.h*(1-fr),w:lab.w,h:lab.h*fr}:{x:0,y:H*(1-fr),w:W,h:H*fr}, rect=region;
         const fpct=showFocus(focusScore(f,rect));
-        showThumb(f,rect); const txt=await readPartNumber(f,rect,cyc+Math.floor(cyc/AREAS.length)); cyc++;
+        showThumb(f,rect); const rr=await readRegionLines(f,region,7), txt=rr.last;
         if(mode!=='label') return;
         $('ocrSeen').textContent='OCR read: '+(txt||'').replace(/\s+/g,' ').trim().slice(0,120); $('raw').textContent=agg.raw;
         const e=evaluateNow(false), secs=(performance.now()-phaseStart)/1000;
-        $('lblStatus').textContent='Step B: reading part number… try '+agg.ocrRuns+' · '+secs.toFixed(0)+' s'+(e.ident?' · saw '+e.ident:'')+(secs>6&&!e.ident?(fpct<50?' · IMAGE BLURRY: move back ~20–30 cm, zoom in, tap the screen to refocus':' · no part number yet: keep the label flat, avoid glare, put the bottom text in the blue box'):'');
+        $('lblStatus').textContent='Step B: reading part number… '+agg.ocrRuns+' reads · '+secs.toFixed(0)+' s'+(e.ident?' · saw '+e.ident:'')+(secs>6&&!e.ident?(fpct<50?' · IMAGE BLURRY: move back ~20–30 cm, zoom in, tap the screen to refocus':' · no part number yet: keep the label flat, avoid glare, put the bottom text in the blue box'):'');
         if(e.state==='ok'||e.state==='bad'){ stopAll(); finishLive(false); return; }
         if(performance.now()-phaseStart>25000){ stopAll(); finishLive(true); return; }
       }
@@ -595,9 +656,10 @@ $('btnRead').onclick=async()=>{
       showThumb(snap,lab);
     }
     let txt='';
-    outer: for(const st of strips){ for(let v=0;v<VARIANTS.length;v++){
-      $('lblStatus').textContent='Reading part number… ('+(agg.ocrRuns+1)+')'; $('prog').value=Math.min(1,agg.ocrRuns/12);
-      txt=await readPartNumber(snap,st,v); if(evaluate().state==='ok'||evaluate().state==='bad') break outer; if(performance.now()-t0>45000) break outer; } }
+    outer: for(const st of strips){ for(let pass=0;pass<3;pass++){
+      $('lblStatus').textContent='Reading part number… ('+(agg.ocrRuns+1)+')'; $('prog').value=Math.min(1,agg.ocrRuns/24);
+      const inv=expected.g.colour==='black'; let lines=textLines(snap,st,inv).slice(0,7); if(!lines.length) lines=[{...st,lineH:st.h*0.4}];
+      for(const ln of lines){ txt=await readLine(snap,ln); const e=evaluate(); if(e.state==='ok'||e.state==='bad') break outer; if(performance.now()-t0>60000) break outer; } } }
     $('raw').textContent=agg.raw; $('ocrSeen').textContent='OCR read: '+(agg.raw||'').replace(/\s+/g,' ').trim().slice(0,120);
     const e=evaluateNow(true); $('lblStatus').textContent='Done ('+((performance.now()-t0)/1000).toFixed(1)+' s, '+agg.ocrRuns+' reads).'; logResult(e);
   }catch(er){$('lblStatus').textContent='OCR error: '+er.message;}
